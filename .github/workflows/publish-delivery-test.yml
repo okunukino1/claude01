@@ -1,11 +1,11 @@
 name: Publish delivery test single file
-run-name: Publish delivery test.128 ${{ inputs.candidate_sha }}
+run-name: Publish delivery test.129 ${{ inputs.candidate_sha }}
 
 on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Approved immutable test.128 commit
+        description: Approved immutable test.129 commit
         required: true
         type: string
       inspect_only:
@@ -22,9 +22,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APPROVED_CANDIDATE: 4b9e77b6b7c6e93420c941ea137ae72e1ad75219
-  APPROVED_BASE: b42d4bc594d63e37a7a333c53b023fd5e9ad2b18
-  APPROVED_HTML_SHA256: b042c0322675844b56435984e9ba3de8700f6f14cc87002c81157c922d53e7f5
+  APPROVED_CANDIDATE: 1fde972898f8eba5185778794a381f602680ac01
+  APPROVED_BASE: d4707933637012ff27b367082aedf41c52641ca4
+  APPROVED_HTML_SHA256: 37572745da8c4a88a33f18a487321bba5fcfc9f264ddfcebb92d84b3369d895a
   CANDIDATE_SHA: ${{ inputs.candidate_sha }}
 
 jobs:
@@ -50,17 +50,17 @@ jobs:
       - name: Verify source scope and regression tests
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor "$APPROVED_BASE" HEAD
+          test "$(git rev-parse HEAD)" = "$APPROVED_CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$APPROVED_BASE"
           git diff --name-only "$APPROVED_BASE" HEAD > /tmp/delivery-test-changed-paths
-          if grep -Ev '^(delivery_map_mapbox/test/index.html|delivery_map_mapbox/CODEX_CHANGES.md|scripts/test-delivery-route-visibility.mjs|scripts/test-delivery-marker-overlap.mjs)$' /tmp/delivery-test-changed-paths; then
+          if ! diff -u <(printf '%s\n' delivery_map_mapbox/test/index.html scripts/test-delivery-counts.mjs scripts/test-delivery-marker-overlap.mjs) /tmp/delivery-test-changed-paths; then
             echo 'Candidate contains unexpected paths.' >&2
             exit 1
           fi
           if grep -q 'development-requests' delivery_map_mapbox/test/index.html; then exit 1; fi
-          test "$(grep -c 'v2026.06.24-test.128' delivery_map_mapbox/test/index.html)" = 3
+          test "$(grep -Fc 'v2026.06.24-test.129' delivery_map_mapbox/test/index.html)" = 3
           node -e 'const fs=require("fs"),c=require("crypto"),a=require("assert/strict");const s=fs.readFileSync("delivery_map_mapbox/test/index.html","utf8").replaceAll("\r\n","\n");a.equal(c.createHash("sha256").update(s).digest("hex"),process.env.APPROVED_HTML_SHA256);'
-          node --test scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs
-          node scripts/test-delivery-gps-map-return.mjs
+          node --test --test-isolation=none scripts/test-delivery-counts.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-stable-suspension.mjs scripts/test-delivery-gps-map-return.mjs scripts/test-delivery-test-ocr-transport.mjs
           mkdir -p /tmp/delivery-test-publication
           git show "$APPROVED_BASE:delivery_map_mapbox/test/index.html" > /tmp/delivery-test-publication/expected-test.html
           git show "$APPROVED_BASE:delivery_map_mapbox/index.html" > /tmp/delivery-test-publication/expected-stable.html
@@ -71,15 +71,17 @@ jobs:
           curl --fail --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' "https://rys-services.com/delivery_map_mapbox/test/?before=$GITHUB_RUN_ID" -o /tmp/delivery-test-publication/before.html
           curl --fail --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' "https://rys-services.com/delivery_map_mapbox/?before=$GITHUB_RUN_ID" -o /tmp/delivery-test-publication/stable-before.html
           node <<'NODE'
-          const fs=require('fs'),a=require('assert/strict');
+          const fs=require('fs'),a=require('assert/strict'),hash=s=>require('crypto').createHash('sha256').update(s).digest('hex');
           const read=f=>fs.readFileSync('/tmp/delivery-test-publication/'+f,'utf8').replaceAll('\r\n','\n');
+          a.equal(hash(read('expected-test.html')),'b042c0322675844b56435984e9ba3de8700f6f14cc87002c81157c922d53e7f5');
+          a.equal(hash(read('expected-stable.html')),'2725b052f010c069fcf42b8c0327a216ea4efdaeecb3232ad746e50d40474c5e');
           a.equal(read('before.html'),read('expected-test.html'),'Public test changed; refusing to overwrite');
           a.equal(read('stable-before.html'),read('expected-stable.html'),'Public stable differs from baseline');
           NODE
 
       - uses: actions/upload-artifact@v4
         with:
-          name: delivery-test-128-before
+          name: delivery-test-129-before
           path: /tmp/delivery-test-publication/
           retention-days: 30
 
@@ -99,8 +101,8 @@ jobs:
           const before=fs.readFileSync(path.join(dir,'before.html'));
           const stable=fs.readFileSync(path.join(dir,'stable-before.html'));
           const candidate=fs.readFileSync(source),expected=process.env.APPROVED_HTML_SHA256;
-          const id=process.env.GITHUB_RUN_ID,temporary=`index.test-128-${id}.html`,rollback=`index.rollback-128-${id}.html`;
-          const result={version:'v2026.06.24-test.128',candidate:process.env.CANDIDATE_SHA,published:false,filesPublished:0,realApiCalls:0,cleanupComplete:true};
+          const id=process.env.GITHUB_RUN_ID,temporary=`index.test-129-${id}.html`,rollback=`index.rollback-129-${id}.html`;
+          const result={version:'v2026.06.24-test.129',candidate:process.env.CANDIDATE_SHA,published:false,filesPublished:0,realApiCalls:0,cleanupComplete:true};
           let credentialsValid=false,stagingAttempted=false,promotionAttempted=false;
           const quote=v=>'"'+String(v).replaceAll('\\','\\\\').replaceAll('"','\\"')+'"';
           let root;
@@ -118,7 +120,7 @@ jobs:
             return call.stdout;
           }
           async function http(relative,label) {
-            const response=await fetch('https://rys-services.com/delivery_map_mapbox/'+relative+'?publication='+id+'-'+label,{headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(30000)});
+            const response=await fetch('https://rys-services.com/delivery_map_mapbox/'+relative+'?publication='+id+'-'+label,{redirect:'error',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(30000)});
             if(!response.ok) throw new Error(`Public verification failed: ${label} HTTP ${response.status}`);
             return Buffer.from(await response.arrayBuffer());
           }
@@ -150,7 +152,7 @@ jobs:
                 const current=fs.readFileSync(path.join(dir,'ftp-before.html'));
                 const names=ftp('',[['list-only',true]]).split(/\r?\n/).map(name=>name.split('/').pop());
                 Object.assign(result,{inspected:true,ftpCurrentSha256:digest(current),ftpCurrentBytes:current.length,
-                  testTemporaryFiles:names.filter(name=>/^index\.(?:test|rollback)-127-\d+\.html$/.test(name)||/^index\.html\.(?:test|rollback)-127-\d+\.tmp$/.test(name))});
+                  testTemporaryFiles:names.filter(name=>/^index\.(?:test|rollback)-129-\d+\.html$/.test(name)||/^index\.html\.(?:test|rollback)-129-\d+\.tmp$/.test(name))});
                 return;
               }
               requireHash(fs.readFileSync(path.join(dir,'ftp-before.html')),before,'FTP baseline');
@@ -161,6 +163,8 @@ jobs:
               requireHash(await http('test/'+temporary,'public-stage'),candidate,'Staged public URL');
               requireHash(await http('test/','pre-promote'),before,'Current test before promotion');
               requireHash(await http('','stable-pre-promote'),stable,'Current stable before promotion');
+              ftp('index.html',[['output',path.join(dir,'ftp-pre-promote.html')]]);
+              if(!fs.readFileSync(path.join(dir,'ftp-pre-promote.html')).equals(fs.readFileSync(path.join(dir,'ftp-before.html')))) throw new Error('Current test FTP changed before promotion');
               promotionAttempted=true;
               promote(temporary,candidate);
               const after=await settledPublic('test/','after',candidate,before),direct=await settledPublic('test/index.html','direct',candidate,before),stableAfter=await http('','stable-after');
@@ -179,6 +183,8 @@ jobs:
                     ftp(rollback,[['upload-file',path.join(dir,'ftp-before.html')]]);
                     ftp(rollback,[['output',path.join(dir,'rollback-staged.html')]]);
                     if(!fs.readFileSync(path.join(dir,'rollback-staged.html')).equals(fs.readFileSync(path.join(dir,'ftp-before.html')))) throw new Error('Rollback staging mismatch');
+                    ftp('index.html',[['output',path.join(dir,'ftp-pre-restore.html')]]);
+                    if(!fs.readFileSync(path.join(dir,'ftp-pre-restore.html')).equals(candidate)) throw new Error('FTP changed before rollback');
                     promote(rollback,fs.readFileSync(path.join(dir,'ftp-before.html')));
                   } else if(digest(current)!==digest(before)) throw new Error('Third-party change detected; refusing rollback overwrite');
                   const restored=await settledPublic('test/','rollback-after',before,candidate);requireHash(restored,before,'Rollback');
@@ -204,6 +210,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: delivery-test-128-publication
+          name: delivery-test-129-publication
           path: /tmp/delivery-test-publication/
           retention-days: 30
