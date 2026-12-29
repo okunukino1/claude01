@@ -848,6 +848,95 @@
     font-size: 11px;
     color: var(--ink-soft);
   }
+  body:not(.app-mode-pickup) { --list-collapsed-height: 48px; }
+  body:not(.app-mode-pickup) .list-header {
+    min-height: 45px;
+    padding-block: 0;
+  }
+  .remaining-count {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    width: 138px;
+    height: 44px;
+    padding: 0;
+    white-space: nowrap;
+    border: 0;
+    background: transparent;
+    color: #006052;
+    font-family: inherit;
+    font-size: calc(13px * var(--text-scale));
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .remaining-count[hidden], .load-summary[hidden], body.list-collapsed .load-summary { display: none; }
+  .remaining-count:active, .load-summary:active { background: #d6eae3; }
+  .remaining-count strong { font-size: calc(19px * var(--text-scale)); }
+  .remaining-count svg, .load-summary svg { width: 16px; height: 16px; flex: none; }
+  .remaining-count[data-long] svg { display: none; }
+  .remaining-count[data-long] strong { font-size: 15px; }
+  .load-summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    min-height: 44px;
+    border: 0;
+    border-bottom: 1px solid #e0dac4;
+    background: #fff;
+    color: #006052;
+    font-size: calc(13px * var(--text-scale));
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .load-summary span {
+    margin-right: auto;
+    text-align: left;
+    color: var(--ink-soft);
+    font-size: calc(12px * var(--text-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  #modal-load-summary .modal {
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  #load-details { overflow-y: auto; }
+  #modal-load-summary .modal-actions { flex: none; }
+  .load-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: calc(13px * var(--text-scale));
+    font-variant-numeric: tabular-nums;
+  }
+  .load-table :is(th, td) {
+    text-align: right;
+    border-bottom: 1px solid #e5e1d5;
+    padding: 8px 3px;
+    overflow-wrap: anywhere;
+  }
+  .load-table th:first-child { text-align: left; }
+  .load-table thead, .load-table tfoot { background: #f1f5f3; }
+  .load-table :is(th, td):last-child { color: #006052; font-weight: 800; }
+  .load-table th.load-day { padding: 12px 3px 4px; font-size: 12px; color: var(--ink-soft); }
+  @media (max-width: 380px) {
+    body:not(.app-mode-pickup) .list-header { padding-inline: 6px; gap: 4px; }
+    .remaining-count { width: 118px; font-size: 13px; }
+    .remaining-count strong { font-size: 17px; }
+    .remaining-count svg { width: 14px; }
+    .load-summary { padding-inline: 6px; font-size: 13px; }
+    .load-summary span { font-size: 12px; }
+  }
+  @media (max-width: 344px) {
+    body:not(.app-mode-pickup) .list-header { padding-inline: 4px; gap: 3px; }
+    .remaining-count { width: 103px; font-size: 12px; }
+    .remaining-count strong { font-size: 16px; }
+    .remaining-count svg { width: 13px; }
+  }
   .work-mode-switch {
     display: grid;
     grid-template-columns: repeat(2, 46px);
@@ -2466,7 +2555,7 @@
 <body>
 
 <div class="topbar">
-  <h1>RYS配送マップ<span class="badge-test">テスト版</span><span class="app-version" id="app-version-label">v2026.06.24-test.128</span></h1>
+  <h1>RYS配送マップ<span class="badge-test">テスト版</span><span class="app-version" id="app-version-label">v2026.06.24-test.129</span></h1>
   <button id="btn-road-quick" type="button" aria-controls="road-quick-panel" aria-expanded="false">規制</button>
   <button id="btn-menu" type="button" title="メニュー" aria-label="メニュー"><span aria-hidden="true">⋮</span><span class="menu-label"> メニュー</span></button>
 </div>
@@ -2511,7 +2600,7 @@
     <small id="guidance-banner-distance" hidden></small>
   </div>
   <button id="btn-temporary-guidance-refresh" type="button" title="現在地から案内線を引き直す" aria-label="現在地から案内線を引き直す">↻</button>
-  <!-- Lucide eye/eye-off/repeat-2, ISC License. Copyright (c) 2026 Lucide Icons and Contributors.
+  <!-- Lucide eye/eye-off/repeat-2/chevron-right, ISC License. Copyright (c) 2026 Lucide Icons and Contributors.
   Permission to use, copy, modify, and/or distribute this software for any
   purpose with or without fee is hereby granted, provided that the above
   copyright notice and this permission notice appear in all copies.
@@ -2548,12 +2637,20 @@
   <div class="list-header" id="list-header">
     <h2>配送リスト</h2>
     <div class="stat" id="list-stat"></div>
+    <button type="button" class="remaining-count" id="btn-remaining" hidden aria-live="polite" aria-atomic="true">
+      <span>残り</span><span><strong id="remaining-number"></strong><span id="remaining-unit"></span></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 9 3-3 3 3"/><path d="M13 18H7a2 2 0 0 1-2-2V6"/><path d="m22 15-3 3-3-3"/><path d="M11 6h6a2 2 0 0 1 2 2v10"/></svg>
+    </button>
     <div class="work-mode-switch" role="group" aria-label="作業モード">
       <button id="btn-work-mode-input" type="button" title="入力モード" aria-label="入力モード" aria-pressed="true">入力</button>
       <button id="btn-work-mode-delivery" type="button" title="配送モード" aria-label="配送モード" aria-pressed="false">配送</button>
     </div>
     <div class="toggle-icon" aria-label="リストを折りたたむ">▼</div>
   </div>
+  <button type="button" class="load-summary" id="btn-load-summary" aria-haspopup="dialog" aria-controls="modal-load-summary" hidden>
+    <span id="load-progress"></span>持ち出し内訳
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+  </button>
   <div class="pickup-list-tabs" id="pickup-list-tabs" role="tablist" aria-label="集荷種別">
     <button class="pickup-list-tab selected" id="pickup-tab-regular" type="button" role="tab" data-pickup-list-tab="regular" aria-selected="true">定期集荷 <span class="tab-count" id="pickup-tab-regular-count"></span></button>
     <button class="pickup-list-tab" id="pickup-tab-spot" type="button" role="tab" data-pickup-list-tab="spot" aria-selected="false">スポット集荷 <span class="tab-count" id="pickup-tab-spot-count"></span></button>
@@ -2575,7 +2672,7 @@
 <div class="modal-bg" id="modal-menu">
   <div class="modal">
     <h3>メニュー</h3>
-    <div class="app-version-info">現在のバージョン: <span id="menu-app-version">v2026.06.24-test.128</span></div>
+    <div class="app-version-info">現在のバージョン: <span id="menu-app-version">v2026.06.24-test.129</span></div>
     <div class="menu-list">
       <button id="menu-center-user" type="button">📍 現在地に移動</button>
       <button id="menu-toggle-mode" type="button">🔁 集荷モードに切替</button>
@@ -2883,6 +2980,28 @@
     <div class="modal-actions">
       <button id="btn-privacy-lock-now" type="button">今すぐロック</button>
       <button class="cancel" type="button" data-close="modal-photo-privacy">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="modal-load-summary" role="dialog" aria-modal="true" aria-labelledby="load-title">
+  <div class="modal">
+    <h3 id="load-title">持ち出し内訳</h3>
+    <div id="load-details" tabindex="0">
+      <table class="load-table" aria-label="配送リスト全体">
+        <thead><tr><th scope="col">配送</th><th scope="col">合計</th><th scope="col">完了</th><th scope="col">残り</th></tr></thead>
+        <tbody id="load-totals"></tbody>
+      </table>
+      <h4 class="metrics-section-title">読込時間別の荷物（個）</h4>
+      <table class="load-table" aria-label="読込時間別の荷物数">
+        <thead><tr><th scope="col">読込時間</th><th scope="col">持出</th><th scope="col">完了</th><th scope="col">残り</th></tr></thead>
+        <tbody id="load-hours"></tbody>
+        <tfoot id="load-sum"></tfoot>
+      </table>
+      <p class="modal-help" id="load-note"></p>
+    </div>
+    <div class="modal-actions">
+      <button class="cancel" type="button" data-close="modal-load-summary">閉じる</button>
     </div>
   </div>
 </div>
@@ -3239,7 +3358,7 @@
 <script>
 'use strict';
 
-const APP_VERSION = 'v2026.06.24-test.128';
+const APP_VERSION = 'v2026.06.24-test.129';
 const STORAGE_KEY = 'rys-mapbox-test-deliveries-v1';
 const PACKAGE_TYPE_CATALOG_CACHE_KEY = 'rys-mapbox-test-package-type-catalog-v1';
 const PACKAGE_TYPE_CATALOG_API = '../api/package_types_test.php';
@@ -3636,6 +3755,7 @@ let neighborhoodVisible = localStorage.getItem(NEIGHBORHOOD_KEY) !== '0';
 let gsiOverlayVisible = localStorage.getItem(GSI_OVERLAY_KEY) !== '0';
 let listSearchQuery = '';
 let listTimeWindowFilter = '';
+let remainingMetric = 0;
 let optimizedRouteOrderedIds = [];
 let optimizedRouteGeometry = null;
 let cachedGuidanceRoute = null;
@@ -11452,9 +11572,50 @@ function validateDeliveryPlacement(address, result, deliveryCourse = '') {
   return reasons;
 }
 
+function deliveryPackageCount(d) {
+  const count = Number(d.packageCount);
+  return Number.isSafeInteger(count) && count > 0 ? count : 1;
+}
+
+// Keep the current quantity authoritative, including when an older client edited the pin.
+function deliveryLoads(d) {
+  let left = deliveryPackageCount(d);
+  const loads = [];
+  const stored = Array.isArray(d.packageLoads) ? d.packageLoads : [{ at: d.createdAt, count: 1 }];
+  for (const load of stored) {
+    if (!left) break;
+    if (!load || !Number.isSafeInteger(load.count) || load.count < 1) continue;
+    const count = Math.min(left, load.count);
+    const at = Number(load.at);
+    loads.push({ at: at > 0 && at < Date.UTC(10000, 0, 1, -9) ? at : 0, count });
+    left -= count;
+  }
+  if (left) loads.push({ at: 0, count: left });
+  return loads;
+}
+
+function appendDeliveryPackage(d, at) {
+  const loads = deliveryLoads(d);
+  loads.push({ at, count: 1 });
+  d.packageLoads = loads;
+  d.packageCount = deliveryPackageCount(d) + 1;
+}
+
+// Editing a quantity corrects the last load; it is not a new scan at edit time.
+function correctDeliveryPackageCount(d, count) {
+  if (!Number.isSafeInteger(count) || count < 1) return;
+  const delta = count - deliveryPackageCount(d);
+  if (delta === 0) return;
+  const loads = deliveryLoads(d);
+  if (delta > 0) loads[loads.length - 1].count += delta;
+  d.packageCount = count;
+  d.packageLoads = deliveryLoads({ packageCount: count, packageLoads: loads });
+}
+
 async function addDelivery({ address, note, packageType = '', photo = null, deliveryCourse, deliveryKind = 'delivery' }) {
   if (!address) { showToast('住所が空です', true); return; }
 
+  const loadAt = photo?.loadAt || Date.now();
   const resolvedDeliveryCourse = deliveryCourse || (appMode === 'delivery' ? getSelectedDeliveryCourse() : '');
   const resolvedDeliveryKind = normalizeDeliveryKind(deliveryKind, resolvedDeliveryCourse);
   const normalizedPackageType = normalizePackageType(packageType);
@@ -11471,7 +11632,7 @@ async function addDelivery({ address, note, packageType = '', photo = null, deli
       '複数個口の荷物',
       `「${dupActive.address}」は既に登録済みです。\n荷物の個数を ${current} → ${current + 1} 個に増やしますか？`,
       async () => {
-        dupActive.packageCount = current + 1;
+        appendDeliveryPackage(dupActive, loadAt);
         dupActive.packageType = combinePackageTypes(dupActive.packageType, normalizedPackageType);
         dupActive.updatedAt = Date.now();
         saveDeliveries();
@@ -11494,6 +11655,7 @@ async function addDelivery({ address, note, packageType = '', photo = null, deli
   await insertDelivery({
     address,
     note,
+    loadAt,
     packageType: normalizedPackageType,
     photo,
     deliveryCourse: resolvedDeliveryCourse,
@@ -11501,7 +11663,7 @@ async function addDelivery({ address, note, packageType = '', photo = null, deli
   });
 }
 
-async function insertDelivery({ address, note, packageType = '', photo = null, deliveryCourse, deliveryKind = 'delivery' }) {
+async function insertDelivery({ address, note, loadAt = Date.now(), packageType = '', photo = null, deliveryCourse, deliveryKind = 'delivery' }) {
   showLoading('住所を検索中...');
   const result = await geocodeAddress(address);
   hideLoading();
@@ -11523,6 +11685,7 @@ async function insertDelivery({ address, note, packageType = '', photo = null, d
     needsReview: reviewReasons.length > 0,
     reviewReasons,
     packageCount: 1,
+    packageLoads: [{ at: loadAt, count: 1 }],
     completed: false,
     completedAt: null,
     deliveryCourse: resolvedDeliveryCourse,
@@ -11666,9 +11829,105 @@ function clearListSearch() {
   updateListSearchUi();
 }
 
+function deliveryLoadSummary(items, includeHours = false) {
+  const packages = { label: '荷物', unit: '個', total: 0, left: 0 };
+  const pins = { label: 'ピン', unit: 'ピン', total: 0, left: 0 };
+  const addresses = { label: '住所', unit: 'か所', total: 0, left: 0 };
+  const all = new Set(), pending = new Set(), hours = new Map();
+  let pickupLeft = 0, legacy = false;
+  for (const d of items) {
+    if (isPickupStorageRecord(d)) continue;
+    if (isOtherCoursePickup(d)) {
+      if (!d.completed) pickupLeft++;
+      continue;
+    }
+    const count = deliveryPackageCount(d);
+    // Use the full lot number, not map coordinates or a room/recipient in the notes.
+    const variants = geocodingAddressCandidates(addressWithoutPostalCodeForList(d.address));
+    const key = normalizeSearchText(variants[variants.length - 1]) || d;
+    all.add(key);
+    pins.total++;
+    packages.total += count;
+    if (!d.completed) {
+      pending.add(key);
+      pins.left++;
+      packages.left += count;
+    }
+    if (!includeHours) continue;
+    if (!Array.isArray(d.packageLoads)) legacy = true;
+    for (const { at, count: quantity } of deliveryLoads(d)) {
+      // Use Japan time, including when the device is set to a different zone.
+      const hour = at ? new Date(at + 9 * 3600000).toISOString().slice(0, 13) : '';
+      const row = hours.get(hour) || { total: 0, left: 0 };
+      row.total += quantity;
+      if (!d.completed) row.left += quantity;
+      hours.set(hour, row);
+    }
+  }
+  addresses.total = all.size;
+  addresses.left = pending.size;
+  return { metrics: [packages, pins, addresses], hours, pickupLeft, legacy };
+}
+
+function renderRemainingCount(metrics) {
+  const button = $('btn-remaining');
+  const { label, unit, left } = metrics[remainingMetric];
+  const next = metrics[(remainingMetric + 1) % metrics.length].label;
+  $('remaining-number').textContent = left;
+  $('remaining-unit').textContent = unit;
+  button.toggleAttribute('data-long', left > 999);
+  button.title = `残りの${next}数に切り替え`;
+  button.setAttribute('aria-label', `配送全体の${label}、残り${left}${unit}。${button.title}`);
+}
+
+function renderLoadBreakdown({ metrics, hours, pickupLeft, legacy }) {
+  const row = (label, value) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${value.total}</td><td>${value.total - value.left}</td><td>${value.left}</td></tr>`;
+  $('load-totals').innerHTML = metrics.map(m => row(m.label, m)).join('');
+  let day = '';
+  let rows = '';
+  for (const hour of [...hours.keys()].sort()) {
+    if (!hour) continue;
+    if (day !== hour.slice(0, 10)) {
+      day = hour.slice(0, 10);
+      rows += `<tr><th class="load-day" colspan="4">${escapeHtml(day.replaceAll('-', '/'))}</th></tr>`;
+    }
+    rows += row(`${Number(hour.slice(-2))}時台`, hours.get(hour));
+  }
+  if (hours.has('')) rows += row('時刻不明', hours.get(''));
+  $('load-hours').innerHTML = rows;
+  $('load-sum').innerHTML = row('合計', metrics[0]);
+  $('load-note').textContent = [
+    '集計対象：現在の配送リスト（手入力含む）',
+    pickupLeft ? `別枠の集荷は残り${pickupLeft}ピン。` : '',
+    legacy ? '旧データの1個目はピンの登録時刻で集計。' : ''
+  ].filter(Boolean).join(' ');
+}
+
+function renderListProgress(listItems, searchedItems, hasFilters) {
+  const deliveryMode = appMode === 'delivery';
+  const stat = $('list-stat');
+  stat.hidden = deliveryMode;
+  $('btn-remaining').hidden = !deliveryMode;
+  $('btn-load-summary').hidden = !deliveryMode;
+  const searchText = `検索 ${searchedItems.length}件 / 全${listItems.length}件`;
+  if (deliveryMode) {
+    const expanded = modalIsOpen('modal-load-summary');
+    const summary = deliveryLoadSummary(deliveries, expanded);
+    const [packages, pins] = summary.metrics;
+    renderRemainingCount(summary.metrics);
+    $('load-progress').textContent = hasFilters ? searchText
+      : `完了 ${packages.total - packages.left}/${packages.total}個・${pins.total - pins.left}/${pins.total}ピン`;
+    if (expanded) renderLoadBreakdown(summary);
+    return;
+  }
+  if (modalIsOpen('modal-load-summary')) closeModal('modal-load-summary');
+  const done = listItems.filter(entry => entry.delivery.completed).length;
+  const syncText = pickupLastSyncedAt ? ` / 同期 ${formatTime(pickupLastSyncedAt)}` : '';
+  stat.textContent = !searchedItems.length ? '' : hasFilters ? searchText : `${done}/${listItems.length}件 完了${syncText}`;
+}
+
 function renderList() {
   const body = $('list-body');
-  const stat = $('list-stat');
   updatePickupListTabs();
   const selectedPickupTab = currentPickupListTab();
   const listItems = appMode === 'pickup'
@@ -11688,6 +11947,7 @@ function renderList() {
     ? listItems.filter(entry => deliveryMatchesListFilters(entry.delivery, entry.index, query, timeWindowFilter))
     : listItems;
 
+  renderListProgress(listItems, searchedItems, hasFilters);
   if (searchedItems.length === 0) {
     const emptyMessage = hasFilters
       ? '検索条件に一致する項目がありません'
@@ -11695,16 +11955,8 @@ function renderList() {
         ? (selectedPickupTab === PICKUP_LIST_TAB_SPOT ? 'スポット集荷はありません' : '定期集荷はありません')
         : '配送先がありません<br>下のボタンから追加してください';
     body.innerHTML = `<div class="empty">${emptyMessage}</div>`;
-    stat.textContent = '';
     return;
   }
-  const done = listItems.filter(entry => entry.delivery.completed).length;
-  const syncText = appMode === 'pickup' && pickupLastSyncedAt
-    ? ` / 同期 ${formatTime(pickupLastSyncedAt)}`
-    : '';
-  stat.textContent = hasFilters
-    ? `検索 ${searchedItems.length}件 / 全${listItems.length}件`
-    : `${done}/${listItems.length}件 完了${syncText}`;
 
   body.innerHTML = searchedItems.map(({ delivery: d, index: idx }) => {
     const num = displayNumber(d, idx);
@@ -12088,9 +12340,9 @@ function applySinglePhotoDraftToDelivery(session, result) {
     d.exactTime = draft.exactTime;
   }
   if (!stacked) {
-    d.packageCount = draft.packageCount;
+    correctDeliveryPackageCount(d, draft.packageCount);
   } else if (draft.packageCountChanged) {
-    d.packageCount = Math.max(Number(d.packageCount) || 1, draft.packageCount);
+    correctDeliveryPackageCount(d, Math.max(deliveryPackageCount(d), draft.packageCount));
   }
   d.updatedAt = Date.now();
   saveDeliveries();
@@ -12455,7 +12707,8 @@ async function saveEditedItem() {
   d.timeWindowId = newTimeWindowId;
   d.exactTime = newExactTime;
   d.deliveryKind = newDeliveryKind;
-  d.packageCount = newPkgCount;
+  if (appMode === 'delivery') correctDeliveryPackageCount(d, newPkgCount);
+  else d.packageCount = newPkgCount;
   if (geocodeResult) {
     d.lat = geocodeResult.lat;
     d.lng = geocodeResult.lng;
@@ -13552,7 +13805,7 @@ function startPendingPhotoOcr() {
   const controller = ('AbortController' in window) ? new AbortController() : null;
   const file = pendingPhotoFile;
   const comparisonSession = createOcrComparisonSession('preview');
-  const job = { rotation, controller, comparisonSession, promise: null };
+  const job = { rotation, controller, comparisonSession, promise: null, loadAt: Date.now() };
   job.promise = ocrWithRotationRetry(
     (rot) => ocrExtractAddress(file, rot, controller ? controller.signal : undefined, null, comparisonSession),
     rotation,
@@ -13818,7 +14071,7 @@ async function readPendingPhoto() {
     });
     hideLoading();
     // OCRは読み取り用コピーだけを回転する。撮影写真の保存向きは変更しない。
-    const photoForDelivery = { file: pendingPhotoFile, rotation: 0 };
+    const photoForDelivery = { file: pendingPhotoFile, rotation: 0, loadAt: job.loadAt };
     const packageTypeForDelivery = pendingPhotoPackageType;
     $('add-address').value = resolved.address;
     $('add-note').value = note;
@@ -13929,6 +14182,7 @@ async function runRecoveryPhotoJob(job, file, options = {}, onResult = null) {
   try {
     result = await processBatchPhoto(file, {
       ...options,
+      loadAt: storedJob?.createdAt || options.loadAt,
       recoveryJobId: storedJob ? storedJob.id : '',
       recoveryDeliveryId: storedJob ? storedJob.candidateDeliveryId : '',
       recoveryAttempt: storedJob ? storedJob.attempts : 0
@@ -13976,12 +14230,13 @@ async function runRecoveryPhotoJob(job, file, options = {}, onResult = null) {
 }
 
 async function processPhotoWithRecovery(file, options = {}, onResult = null) {
+  const loadAt = Date.now();
   const job = await createRecoveryPhotoJob(file, {
     source: options.source,
     packageType: options.packageType,
     draft: options.draft
   });
-  return runRecoveryPhotoJob(job, file, options, onResult);
+  return runRecoveryPhotoJob(job, file, { ...options, loadAt }, onResult);
 }
 
 async function retryRecoveryPhotoJobs(options = {}) {
@@ -14486,13 +14741,14 @@ async function importPhotosFromGallery(files) {
   showToast(`📥 ${list.length}枚を端末へ退避してから、裏で処理します`);
   const queued = await Promise.all(list.map(async file => ({
     file,
+    loadAt: Date.now(),
     job: await createRecoveryPhotoJob(file, { source: 'gallery', packageType })
   })));
   let next = 0;
   const worker = async () => {
     while (next < queued.length) {
       const item = queued[next++];
-      await runRecoveryPhotoJob(item.job, item.file, { source: 'gallery', packageType });
+      await runRecoveryPhotoJob(item.job, item.file, { source: 'gallery', packageType, loadAt: item.loadAt });
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, queued.length) }, worker)); // 4並列で待ち時間を短縮
@@ -14559,6 +14815,7 @@ async function enqueueSinglePhotoForBackground(file, options = {}) {
   };
   singlePhotoPending++;
   updateBatchPhotoUi();
+  const loadAt = Date.now();
   const job = await createRecoveryPhotoJob(file, {
     source: 'single',
     packageType: initialPackageType,
@@ -14575,6 +14832,7 @@ async function enqueueSinglePhotoForBackground(file, options = {}) {
   };
   singlePhotoQueue.push({
     file,
+    loadAt,
     session,
     job
   });
@@ -14591,6 +14849,7 @@ async function drainSinglePhotoQueue() {
       try {
         await runRecoveryPhotoJob(queued.job, queued.file, {
           source: 'single',
+          loadAt: queued.loadAt,
           immediateReview: true,
           reviewSource: 'single',
           packageType: '',
@@ -14610,6 +14869,7 @@ async function drainSinglePhotoQueue() {
 }
 
 async function processBatchPhoto(file, options = {}) {
+  const loadAt = options.loadAt || Date.now();
   const trackBatchStats = options.trackBatchStats !== false;
   const packageType = normalizePackageType(options.packageType);
   const recoveryJobId = String(options.recoveryJobId || '');
@@ -14675,7 +14935,7 @@ async function processBatchPhoto(file, options = {}) {
         photoSaved = await persistDeliveryPhoto(dupActive.id, file, photoRotation, recoveryJobId);
         if (!photoSaved) throw new Error('伝票写真を端末へ保存できませんでした');
       }
-      dupActive.packageCount = (Number(dupActive.packageCount) || 1) + 1;
+      appendDeliveryPackage(dupActive, loadAt);
       dupActive.packageType = combinePackageTypes(dupActive.packageType, packageType);
       markDeliveryCaptureJob(dupActive, recoveryJobId);
       dupActive.updatedAt = Date.now();
@@ -14723,6 +14983,7 @@ async function processBatchPhoto(file, options = {}) {
       needsReview: reviewReasons.length > 0,
       reviewReasons,
       packageCount: 1,
+      packageLoads: [{ at: loadAt, count: 1 }],
       completed: false,
       completedAt: null,
       deliveryCourse: resolvedDeliveryCourse,
@@ -15237,6 +15498,8 @@ function importDeliveriesFromOtherApp() {
         address: d.address || '',
         note: d.note || d.building || d.recipient || '',
         packageType: normalizePackageType(d.packageType || ''),
+        packageCount: deliveryPackageCount(d),
+        packageLoads: deliveryLoads(d),
         lat: d.lat,
         lng: d.lng,
         approx: !!d.approx,
@@ -19909,8 +20172,27 @@ function toggleListCollapse(forceState) {
   }, 280);
 }
 $('list-header').addEventListener('click', event => {
-  if (event.target.closest('.work-mode-switch')) return;
+  if (event.target.closest('.work-mode-switch, #btn-remaining')) return;
   toggleListCollapse();
+});
+$('btn-remaining').addEventListener('click', () => {
+  if (appMode !== 'delivery') return;
+  const { metrics } = deliveryLoadSummary(deliveries);
+  remainingMetric = (remainingMetric + 1) % metrics.length;
+  renderRemainingCount(metrics);
+});
+$('btn-load-summary').addEventListener('click', () => {
+  if (appMode !== 'delivery') return;
+  renderLoadBreakdown(deliveryLoadSummary(deliveries, true));
+  openModal('modal-load-summary');
+  $('load-details').scrollTop = 0;
+  $('modal-load-summary').querySelector('button').focus({ preventScroll: true });
+});
+$('modal-load-summary').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    closeModal('modal-load-summary');
+    $('btn-load-summary').focus();
+  }
 });
 $('btn-work-mode-input').addEventListener('click', event => {
   event.stopPropagation();

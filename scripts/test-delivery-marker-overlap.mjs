@@ -225,6 +225,6 @@ test('the application parses and badges are touch-sized, wired, and hidden only 
   assert.match(source('renderMarkers'), /buildMarkerOverlapInfo\(markerOverlapItems\(\)\)/);
   assert.match(html, /renderGoogleGuidanceOverlapBadges\(\);\n  updateGoogleGuidanceUserMarker/);
   const version = /const APP_VERSION = '([^']+)'/.exec(html)[1];
-  assert.equal(version, 'v2026.06.24-test.128');
+  assert.equal(version, 'v2026.06.24-test.129');
   assert.equal(html.split(version).length - 1, 3);
 });
