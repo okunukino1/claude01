@@ -2555,7 +2555,7 @@
 <body>
 
 <div class="topbar">
-  <h1>RYS配送マップ<span class="badge-test">テスト版</span><span class="app-version" id="app-version-label">v2026.06.24-test.129</span></h1>
+  <h1>RYS配送マップ<span class="badge-test">テスト版</span><span class="app-version" id="app-version-label">v2026.06.24-test.130</span></h1>
   <button id="btn-road-quick" type="button" aria-controls="road-quick-panel" aria-expanded="false">規制</button>
   <button id="btn-menu" type="button" title="メニュー" aria-label="メニュー"><span aria-hidden="true">⋮</span><span class="menu-label"> メニュー</span></button>
 </div>
@@ -2672,7 +2672,7 @@
 <div class="modal-bg" id="modal-menu">
   <div class="modal">
     <h3>メニュー</h3>
-    <div class="app-version-info">現在のバージョン: <span id="menu-app-version">v2026.06.24-test.129</span></div>
+    <div class="app-version-info">現在のバージョン: <span id="menu-app-version">v2026.06.24-test.130</span></div>
     <div class="menu-list">
       <button id="menu-center-user" type="button">📍 現在地に移動</button>
       <button id="menu-toggle-mode" type="button">🔁 集荷モードに切替</button>
@@ -2818,6 +2818,7 @@
 <div class="modal-bg" id="modal-notifications">
   <div class="modal">
     <h3>スポット集荷の通知設定</h3>
+    <p class="modal-help">エコ配の新着・キャンセル通知は終了しました。</p>
     <div class="notification-status" id="notification-status">通知状態を確認しています...</div>
     <div class="notification-install" id="notification-install" hidden>
       <strong id="notification-install-title"></strong>
@@ -3358,7 +3359,7 @@
 <script>
 'use strict';
 
-const APP_VERSION = 'v2026.06.24-test.129';
+const APP_VERSION = 'v2026.06.24-test.130';
 const STORAGE_KEY = 'rys-mapbox-test-deliveries-v1';
 const PACKAGE_TYPE_CATALOG_CACHE_KEY = 'rys-mapbox-test-package-type-catalog-v1';
 const PACKAGE_TYPE_CATALOG_API = '../api/package_types_test.php';
@@ -3482,7 +3483,6 @@ const MAPBOX_GEOCODING_API = 'https://api.mapbox.com/search/geocode/v6/forward';
 const MAPBOX_ADDRESS_MATCH_VERSION = 2;
 const ADDRESS_NORMALIZATION_VERSION = 2;
 const SPOT_COMPLETION_PUSH_API = '../api/push_spot_completed.php';
-const SPOT_PICKUP_PREFETCH_API = '../api/spot_pickups.php';
 const SHARED_GEOCODE_CACHE_RETRY_MS = 10 * 60 * 1000;
 const PICKUP_GEOCODE_CONCURRENCY = 3;
 const PHOTO_OCR_MAX_SIZE = 1280; // 文字欠け・かすれに強くするため少し高解像度に
@@ -3620,7 +3620,6 @@ const MANUAL_ADDRESS_PROFILES = {
 const PICKUP_LIST_TAB_REGULAR = 'regular';
 const PICKUP_LIST_TAB_SPOT = 'spot';
 const PICKUP_SYNC_INTERVAL_MS = 20000;
-const PICKUP_SPOT_TOUCH_RETRY_MS = 60 * 1000;
 let pushRegistrationPromise = null;
 let deferredInstallPrompt = null;
 
@@ -3689,7 +3688,6 @@ let roadMemorySyncLastServerAt = '';
 let roadMemorySyncLastError = '';
 let pickupPendingRetryInFlight = false;
 let pickupLastSyncedAt = null;
-let pickupLastSpotTouchAt = 0;
 let pendingPhotoFile = null;
 let pendingPhotoUrl = '';
 let pendingPhotoPackageType = '';
@@ -4006,11 +4004,6 @@ function warmupAppCaches() {
     try {
       if (addrVisible) {
         banchiLoadCatalog().catch(e => console.warn('banchi catalog warmup failed', e));
-      }
-      const selectedCourse = getSelectedPickupSheet();
-      const spotSheet = selectedCourse ? spotSheetForPickupCourse(selectedCourse) : '';
-      if (spotSheet) {
-        fetchPrefetchedSpotPickupItems(spotSheet).catch(e => console.warn('spot pickup warmup failed', e));
       }
     } catch (e) {
       console.warn('cache warmup failed', e);
@@ -15617,7 +15610,7 @@ function spotPickupCourseForDelivery(d) {
 }
 
 function isPickupCompletionNotificationTarget(d) {
-  return !!(d && (isSpotPickupDelivery(d) || (isPickupBackedDelivery(d) && isPickupListSpotDelivery(d))));
+  return isRegularPickupBackedDelivery(d) && !isSpotPickupSheet(d.pickupSheet) && isPickupListSpotDelivery(d);
 }
 
 function pickupCompletionCompany(d) {
@@ -15789,7 +15782,7 @@ async function postPickupProgressPayload(payload) {
 }
 
 async function syncPickupProgress(d, operatorName, options = {}) {
-  if (!isPickupBackedDelivery(d)) return true;
+  if (!isRegularPickupBackedDelivery(d) || isSpotPickupSheet(d.pickupSheet)) return true;
   const key = pickupProgressKey(d);
   const payload = pendingPayloadForDelivery(d, operatorName);
   try {
@@ -15867,6 +15860,10 @@ async function retryPendingPickupProgress(options = {}) {
   try {
     for (const item of pending) {
       try {
+        if (isSpotPickupSheet(item.payload?.sheet)) {
+          remaining.push(item);
+          continue;
+        }
         await postPickupProgressPayload(item.payload);
         sent++;
         const d = deliveries.find(x => pickupProgressKey(x) === item.key);
@@ -15933,7 +15930,7 @@ async function resetPickupTargets(targets, options = {}) {
 }
 
 function shouldResetStalePickupCompletion(d, todayKey) {
-  if (!isPickupBackedDelivery(d) || !d.completed) return false;
+  if (!isRegularPickupBackedDelivery(d) || isSpotPickupSheet(d.pickupSheet) || !d.completed) return false;
   const completedDate = d.completedAt ? localDateKey(d.completedAt) : '';
   return !completedDate || completedDate < todayKey;
 }
@@ -15981,6 +15978,7 @@ function resetPickupCompletionsManually() {
 }
 
 async function fetchPickupSheetItems(sheetName) {
+  if (!PICKUP_SHEETS.includes(sheetName)) return { items: [] };
   const params = new URLSearchParams({
     sheet: sheetName,
     refresh: String(Date.now())
@@ -15993,61 +15991,6 @@ async function fetchPickupSheetItems(sheetName) {
     throw new Error(((data && data.error) || '集荷リストの取得に失敗しました') + detail);
   }
   return data;
-}
-
-async function fetchPrefetchedSpotPickupItems(sheetName) {
-  const params = new URLSearchParams({
-    sheet: sheetName,
-    refresh: String(Date.now())
-  });
-  const res = await fetch(`${SPOT_PICKUP_PREFETCH_API}?${params.toString()}`, { cache: 'no-store' });
-  let data = null;
-  try { data = await res.json(); } catch (e) {}
-  if (!res.ok || !data || data.error || !Array.isArray(data.items) || data.items.length === 0) return null;
-  return {
-    spreadsheetId: '',
-    sheet: sheetName,
-    dateFilter: data.date || '',
-    count: data.items.length,
-    prefetched: true,
-    prefetchedUpdatedAt: data.updated_at || '',
-    items: data.items
-  };
-}
-
-async function fetchPickupItems(sheetName, options = {}) {
-  if (isSpotPickupSheet(sheetName) && options.preferPrefetch !== false) {
-    try {
-      const prefetched = await fetchPrefetchedSpotPickupItems(sheetName);
-      if (prefetched) return prefetched;
-    } catch (e) {
-      console.warn('prefetched spot pickups failed', e);
-    }
-  }
-  return fetchPickupSheetItems(sheetName);
-}
-
-async function triggerSpotPickupTouch(options = {}) {
-  pickupLastSpotTouchAt = Date.now();
-  try {
-    const res = await fetch('../api/spot_pickups_touch.php', { method: 'POST' });
-    let data = null;
-    try { data = await res.json(); } catch (e) {}
-    if (!res.ok || !data || data.error) {
-      const detail = data && data.detail ? ` (${data.detail})` : '';
-      throw new Error(((data && data.error) || 'スポット集荷チェックに失敗しました') + detail);
-    }
-    return data;
-  } catch (e) {
-    console.warn('spot pickup touch failed', e);
-    if (!options.silent) showToast(e.message || 'スポット集荷チェックに失敗しました', true);
-    return null;
-  }
-}
-
-async function triggerSpotPickupTouchIfDue(options = {}) {
-  if (Date.now() - pickupLastSpotTouchAt < PICKUP_SPOT_TOUCH_RETRY_MS) return null;
-  return triggerSpotPickupTouch(options);
 }
 
 function applyPickupProgressFromItems(items) {
@@ -16092,153 +16035,13 @@ function applyPickupProgressFromItems(items) {
   return changed;
 }
 
-async function mergePickupSheetSpotItems(items, options = {}) {
-  if (!Array.isArray(items)) items = [];
-  const spotItems = dedupeSpotPickupItems(items).filter(isSpotPickupItem).filter(item => item.id && item.address);
-  const incomingIds = new Set(spotItems.map(item => String(item.id)));
-  const incomingKeys = new Set(spotItems.map(spotPickupNaturalKey).filter(Boolean));
-  let changed = false;
-
-  const deduped = dedupeStoredSpotPickups(deliveries);
-  if (deduped.length !== deliveries.length) {
-    deliveries = deduped;
-    changed = true;
-  }
-  const beforeLength = deliveries.length;
-  deliveries = deliveries.filter(d => {
-    if (!isSpotPickupDelivery(d) || !isSpotPickupSheet(d.pickupSheet || '')) return true;
-    return incomingIds.has(String(d.spotPickupId || d.pickupId || '')) ||
-      incomingKeys.has(spotPickupNaturalKey(d));
-  });
-  if (deliveries.length !== beforeLength) changed = true;
-
-  const geocodeTargets = [];
-  spotItems.forEach((item, index) => {
-    if (pickupLocationFromItem(item)) return;
-    const spotId = String(item.id);
-    const spotKey = spotPickupNaturalKey(item);
-    const existing = deliveries.find(d => isSpotPickupDelivery(d) &&
-      (String(d.spotPickupId || '') === spotId || (spotKey && spotPickupNaturalKey(d) === spotKey)));
-    if (!existing || existing.address !== item.address || existing.lat == null || existing.lng == null || existing.approx) {
-      geocodeTargets.push({ item, index });
-    }
-  });
-
-  const geocodedSpotLocations = new Map();
-  if (geocodeTargets.length > 0) {
-    const geocoded = await mapWithConcurrency(
-      geocodeTargets,
-      PICKUP_GEOCODE_CONCURRENCY,
-      async ({ item, index }) => {
-        if (!options.silent) showLoading(`スポット集荷の住所を検索中... ${index + 1}/${spotItems.length}`);
-        return { item, result: await geocodeAddress(item.address) };
-      }
-    );
-    geocoded.forEach(({ item, result }) => {
-      if (result) geocodedSpotLocations.set(item, result);
-    });
-  }
-
-  for (let i = 0; i < spotItems.length; i++) {
-    const item = spotItems[i];
-    const spotId = String(item.id);
-    const spotKey = spotPickupNaturalKey(item);
-    const existing = deliveries.find(d => isSpotPickupDelivery(d) &&
-      (String(d.spotPickupId || '') === spotId || (spotKey && spotPickupNaturalKey(d) === spotKey)));
-    const note = pickupNote(item);
-    const completed = isTruthyValue(item.collected);
-    const completedAt = completed && item.collected_at ? Date.parse(item.collected_at) || Date.now() : null;
-    const completedBy = completed ? (item.collected_by || '') : '';
-    const completedAtLabel = completed ? formatTime(item.collected_at || Date.now()) : '';
-    const savedLocation = pickupLocationFromItem(item);
-
-    if (existing) {
-      const addressChanged = existing.address !== item.address;
-      existing.address = item.address;
-      existing.note = note;
-      if (!existing.progressSyncFailed) {
-        existing.completed = completed;
-        existing.completedAt = completedAt;
-        existing.completedBy = completedBy;
-        existing.completedAtLabel = completedAtLabel;
-      }
-      existing.pickupSource = 'ecohai-spot';
-      existing.pickupSheet = item.sheet || existing.pickupSheet || '';
-      existing.pickupRow = item.row || existing.pickupRow || null;
-      existing.pickupId = spotId;
-      existing.pickupListTab = PICKUP_LIST_TAB_SPOT;
-      existing.spotPickupId = spotId;
-      existing.spotPickupDate = item.date || existing.spotPickupDate || '';
-      existing.spotPickupTime = item.time || existing.spotPickupTime || '';
-      existing.spotPickupPhone = item.phone || existing.spotPickupPhone || '';
-      existing.spotPickupCompany = item.company || existing.spotPickupCompany || '';
-      existing.pickupCompany = item.company || existing.pickupCompany || '';
-      if (savedLocation) {
-        existing.lat = savedLocation.lat;
-        existing.lng = savedLocation.lng;
-        existing.approx = savedLocation.approx;
-        existing.formatted = savedLocation.formatted;
-      } else if (addressChanged || existing.lat == null || existing.lng == null || existing.approx) {
-        const result = geocodedSpotLocations.get(item);
-        if (!result) continue;
-        existing.lat = result.lat;
-        existing.lng = result.lng;
-        existing.approx = result.approx;
-        existing.formatted = result.formatted;
-      }
-      changed = true;
-      continue;
-    }
-
-    let result = savedLocation;
-    if (!result) {
-      result = geocodedSpotLocations.get(item);
-    }
-    if (!result) continue;
-    deliveries.push({
-      id: `spot-${spotId}`,
-      address: item.address,
-      note,
-      lat: result.lat,
-      lng: result.lng,
-      approx: result.approx,
-      formatted: result.formatted,
-      completed,
-      completedAt,
-      completedBy,
-      completedAtLabel,
-      createdAt: Date.now(),
-      pickupSheet: item.sheet || '',
-      pickupRow: item.row || null,
-      pickupId: spotId,
-      pickupSource: 'ecohai-spot',
-      pickupListTab: PICKUP_LIST_TAB_SPOT,
-      pickupCompany: item.company || '',
-      spotPickupId: spotId,
-      spotPickupDate: item.date || '',
-      spotPickupTime: item.time || '',
-      spotPickupPhone: item.phone || '',
-      spotPickupCompany: item.company || '',
-      progressSyncFailed: false
-    });
-    changed = true;
-  }
-
-  return changed;
-}
-
 async function syncPickupProgressFromSheets(silent = true) {
   if (appMode !== 'pickup' || pickupSyncInFlight) return;
   pickupSyncInFlight = true;
   try {
     await retryPendingPickupProgress({ silent: true });
-    const sheetSet = new Set(deliveries.filter(isPickupBackedDelivery).map(d => d.pickupSheet));
-    const selectedSpotSheet = spotSheetForPickupCourse(getSelectedPickupSheet());
-    if (selectedSpotSheet) {
-      await triggerSpotPickupTouchIfDue({ silent: true });
-      sheetSet.add(selectedSpotSheet);
-    }
-    const sheets = [...sheetSet].filter(Boolean);
+    const sheets = [...new Set(deliveries.filter(isRegularPickupBackedDelivery)
+      .map(d => d.pickupSheet).filter(sheet => PICKUP_SHEETS.includes(sheet)))];
     if (sheets.length === 0) {
       pickupLastSyncedAt = null;
       renderList();
@@ -16246,14 +16049,11 @@ async function syncPickupProgressFromSheets(silent = true) {
     }
 
     const fetchedSheets = await Promise.all(
-      sheets.map(sheet => fetchPickupItems(sheet, { preferPrefetch: false }).then(data => ({ sheet, data })))
+      sheets.map(sheet => fetchPickupSheetItems(sheet))
     );
 
     let changed = false;
-    for (const { sheet, data } of fetchedSheets) {
-      if (isSpotPickupSheet(sheet)) {
-        changed = await mergePickupSheetSpotItems(data.items || [], { silent }) || changed;
-      }
+    for (const data of fetchedSheets) {
       changed = applyPickupProgressFromItems(data.items || []) || changed;
     }
     pickupLastSyncedAt = new Date();
@@ -16975,48 +16775,19 @@ async function importPickupItems(items, replaceList, options = {}) {
   if (!options.background) showToast(`${imported.length}件 取り込みました${failMsg}`, failed.length > 0);
 }
 
-async function fetchPickupCourseItems(sheetName, options = {}) {
-  if (typeof options === 'boolean') options = { refreshSpots: options };
-  const refreshSpots = options.refreshSpots !== false;
-  const preferPrefetch = options.preferPrefetch !== false;
-  const includeRegular = !shouldHideRegularPickupOnWeekend();
-  const sourceSheets = includeRegular
-    ? [{ name: sheetName, required: true }]
-    : [];
-  const spotSheet = spotSheetForPickupCourse(sheetName);
-  if (spotSheet) {
-    if (refreshSpots) await triggerSpotPickupTouch({ silent: true });
-    sourceSheets.push({ name: spotSheet, required: false });
-  }
-
-  const items = [];
-  const warnings = [];
-  for (const source of sourceSheets) {
-    try {
-      const data = await fetchPickupItems(source.name, { preferPrefetch });
-      items.push(...(data.items || []));
-    } catch (e) {
-      if (source.required) throw e;
-      warnings.push(e.message || `${source.name}の取得に失敗しました`);
-    }
-  }
-  return { items, warnings };
-}
-
-function refreshSelectedPickupCourseAfterSpotTouch(sheetName) {
-  triggerSpotPickupTouch({ silent: true }).then(() => {
-    if (appMode !== 'pickup' || getSelectedPickupSheet() !== sheetName) return;
-    return refreshSelectedPickupCourseInBackground();
-  }).catch(e => console.warn('background spot pickup refresh failed', e));
+async function fetchPickupCourseItems(sheetName) {
+  if (shouldHideRegularPickupOnWeekend()) return [];
+  const data = await fetchPickupSheetItems(sheetName);
+  return (data.items || []).filter(item => !isSpotPickupItem(item));
 }
 
 async function refreshSelectedPickupCourseInBackground() {
   const sheetName = getSelectedPickupSheet();
   if (appMode !== 'pickup' || !PICKUP_SHEETS.includes(sheetName)) return;
   try {
-    const result = await fetchPickupCourseItems(sheetName, { refreshSpots: false, preferPrefetch: false });
-    if (result.items.length === 0) return;
-    await importPickupItems(result.items, true, {
+    const items = await fetchPickupCourseItems(sheetName);
+    if (!items.length) return;
+    await importPickupItems(items, true, {
       courseName: sheetName,
       background: true,
       cacheVisible: true,
@@ -17054,7 +16825,7 @@ async function importPickupSheet() {
     } else {
       showLoading(`${sheetName}の集荷コースを読み込み中...`);
     }
-    const { items, warnings } = await fetchPickupCourseItems(sheetName, { refreshSpots: false });
+    const items = await fetchPickupCourseItems(sheetName);
 
     if (items.length === 0) {
       hideLoading();
@@ -17064,8 +16835,6 @@ async function importPickupSheet() {
 
     await importPickupItems(items, replaceList, { courseName: sheetName, cacheVisible, deferStaleReset: true });
     updateModeUi();
-    if (warnings.length > 0) showToast(`スポット集荷の取得に失敗しました: ${warnings[0]}`, true);
-    refreshSelectedPickupCourseAfterSpotTouch(sheetName);
   } catch (e) {
     hideLoading();
     showToast(e.message || '集荷リストの取得に失敗しました', true);
@@ -20701,11 +20470,7 @@ registerNativeBackButtonHandler();
     checkAppVersionUpdate({ force: true });
     ensurePushServiceWorker().catch(e => console.warn('push service worker registration failed', e));
     const openedFromNotification = await openPickupCourseFromNotification();
-    if (!openedFromNotification) {
-      triggerSpotPickupTouchIfDue({ silent: true }).then(() => {
-        if (appMode === 'pickup') refreshSelectedPickupCourseInBackground();
-      });
-    }
+    if (!openedFromNotification && appMode === 'pickup') refreshSelectedPickupCourseInBackground();
 
     updateAddrButton();
     updateStreetsHousenumButton();

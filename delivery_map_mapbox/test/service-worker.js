@@ -9,30 +9,27 @@
 const SHELL_CACHE = 'rys-test-shell-v1';
 const STATIC_CACHE = 'rys-test-static-v1';
 const SHELL_KEY = 'app-shell';
-const KNOWN_CACHES = [SHELL_CACHE, STATIC_CACHE];
 
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
+// Cache Storage is shared by every application on this origin.
 self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(names.filter(n => !KNOWN_CACHES.includes(n)).map(n => caches.delete(n)));
-    await self.clients.claim();
-  })());
+  event.waitUntil(self.clients.claim());
 });
 
 function isAppShellPath(url) {
-  return url.pathname.endsWith('/delivery_map_mapbox/test/') ||
-         url.pathname.endsWith('/delivery_map_mapbox/test/index.html');
+  const scope = new URL(self.registration.scope);
+  return url.origin === scope.origin &&
+    (url.pathname === scope.pathname || url.pathname === scope.pathname + 'index.html');
 }
 
 function isStaticAsset(url) {
   // Mapbox GL JS 本体 (URLにバージョンが入っているため中身は不変)
   if (url.hostname === 'api.mapbox.com' && url.pathname.startsWith('/mapbox-gl-js/')) return true;
   // アプリアイコン (?v= で版管理されている)
-  if (url.pathname.includes('/delivery_map_mapbox/test/app-icon-')) return true;
+  if (url.href.startsWith(new URL('app-icon-', self.registration.scope).href)) return true;
   return false;
 }
 
@@ -58,7 +55,7 @@ async function shellNetworkFirst(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const res = await fetch(request, { cache: 'no-store' });
-    if (res && res.ok) cache.put(SHELL_KEY, res.clone());
+    if (res && res.ok) await cache.put(SHELL_KEY, res.clone()).catch(() => {});
     return res;
   } catch (e) {
     const cached = await cache.match(SHELL_KEY);
@@ -119,8 +116,8 @@ self.addEventListener('push', event => {
   const title = data.title || 'RYS配送マップ テスト版';
   const options = {
     body: data.body || '',
-    icon: new URL('./app-icon-192.png?v=20260616-test-17', self.registration.scope).href,
-    badge: new URL('./app-icon-192.png?v=20260616-test-17', self.registration.scope).href,
+    icon: new URL('./app-icon-192.png?v=20261213-test-130', self.registration.scope).href,
+    badge: new URL('./app-icon-192.png?v=20261213-test-130', self.registration.scope).href,
     tag: data.tag || 'spot-pickup',
     renotify: true,
     data: {
@@ -133,13 +130,16 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const target = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  const scope = self.registration.scope;
+  const target = new URL('./', scope);
+  const course = event.notification.data?.course;
+  if (course) target.searchParams.set('pickup_course', course);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
       for (const client of clients) {
-        if ('navigate' in client) return client.navigate(target).then(() => client.focus());
+        if (isAppShellPath(new URL(client.url)) && 'navigate' in client) return client.navigate(target.href).then(() => client.focus());
       }
-      return self.clients.openWindow(target);
+      return self.clients.openWindow(target.href);
     })
   );
 });

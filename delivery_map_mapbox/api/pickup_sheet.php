@@ -32,6 +32,11 @@ if (!array_key_exists($sheet, $allowedSheets)) {
 
 $spotSheets = ['小舟町店スポット', '浜町店 南スポット', '浜町店 北スポット'];
 $isSpotSheet = in_array($sheet, $spotSheets, true);
+if ($isSpotSheet) {
+  // An older client can fall back to Sheets even when prefetch has stopped.
+  echo json_encode(['sheet' => $sheet, 'count' => 0, 'items' => [], 'retired' => true], JSON_UNESCAPED_UNICODE);
+  exit;
+}
 $gid = $allowedSheets[$sheet];
 $cacheBust = (string)round(microtime(true) * 1000);
 $urls = [

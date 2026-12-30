@@ -1,4 +1,5 @@
 <?php
+// 走行中の向き・速度・GPS精度を使って出発直後の案内を安定させる。
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
@@ -15,6 +16,9 @@ if (!file_exists($configFile)) {
   exit;
 }
 require_once $configFile;
+require_once __DIR__ . '/request_guard.php';
+require_once __DIR__ . '/route_restrictions_lib.php';
+delivery_app_require_same_origin_request();
 
 $token = '';
 if (defined('MAPBOX_OPTIMIZATION_TOKEN') && MAPBOX_OPTIMIZATION_TOKEN) {
@@ -52,6 +56,42 @@ function normalize_segment_point($value) {
   return ['lat' => $lat, 'lng' => $lng];
 }
 
+function normalize_segment_heading($value) {
+  if (!is_numeric($value)) return null;
+  $heading = (float)$value;
+  if (!is_finite($heading) || $heading < 0 || $heading > 360) return null;
+  return fmod($heading + 360.0, 360.0);
+}
+
+function normalize_segment_blocked_points($value) {
+  if (!is_array($value)) return [];
+  $points = [];
+  foreach ($value as $candidate) {
+    $point = normalize_segment_point($candidate);
+    if (!$point) continue;
+    $key = number_format($point['lat'], 7, '.', '') . ',' . number_format($point['lng'], 7, '.', '');
+    $points[$key] = $point;
+    if (count($points) >= 50) break;
+  }
+  return array_values($points);
+}
+
+function segment_point_exclusions($points) {
+  return implode(',', array_map(function($point) {
+    return 'point(' . number_format((float)$point['lng'], 7, '.', '') . ' '
+      . number_format((float)$point['lat'], 7, '.', '') . ')';
+  }, $points));
+}
+
+function segment_has_point_exclusion_violation($value) {
+  if (!is_array($value)) return false;
+  if (($value['subtype'] ?? '') === 'pointExclusion') return true;
+  foreach ($value as $child) {
+    if (is_array($child) && segment_has_point_exclusion_violation($child)) return true;
+  }
+  return false;
+}
+
 $start = normalize_segment_point($input['start'] ?? null);
 $destination = normalize_segment_point($input['destination'] ?? null);
 if (!$start || !$destination) {
@@ -60,13 +100,23 @@ if (!$start || !$destination) {
   exit;
 }
 
-$heading = null;
-if (isset($input['heading']) && is_numeric($input['heading'])) {
-  $candidateHeading = (float)$input['heading'];
-  if (is_finite($candidateHeading) && $candidateHeading >= 0 && $candidateHeading <= 360) {
-    $heading = $candidateHeading;
-  }
-}
+$heading = normalize_segment_heading($input['heading'] ?? null);
+$destinationHeading = normalize_segment_heading($input['destination_heading'] ?? null);
+$blockedPoints = normalize_segment_blocked_points($input['blocked_points'] ?? null);
+$manualRestrictions = rm_normalize_restrictions($input['manual_restrictions'] ?? null);
+
+$speed = isset($input['speed']) && is_numeric($input['speed'])
+  ? max(0.0, min(60.0, (float)$input['speed']))
+  : null;
+$accuracy = isset($input['accuracy']) && is_numeric($input['accuracy'])
+  ? max(0.0, min(500.0, (float)$input['accuracy']))
+  : null;
+$avoidManeuverRadius = $speed !== null && $speed >= 1.5
+  ? max(25, min(80, (int)round(20 + $speed * 6)))
+  : null;
+$originSnapRadius = $accuracy !== null && $accuracy > 0 && $accuracy <= 50
+  ? max(18, min(60, (int)ceil($accuracy * 1.5)))
+  : null;
 
 function segment_request_origin() {
   $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
@@ -82,7 +132,7 @@ function segment_request_origin() {
   return ($https ? 'https://' : 'http://') . $host . '/';
 }
 
-function call_segment_directions($profile, $start, $destination, $token, $heading, $useCurb) {
+function call_segment_directions($profile, $start, $destination, $token, $heading, $destinationHeading, $blockedPoints, $useCurb, $useSafetySnap, $avoidManeuverRadius, $originSnapRadius, $alternatives) {
   $coords = rawurlencode((string)$start['lng']) . ',' . rawurlencode((string)$start['lat']) . ';'
     . rawurlencode((string)$destination['lng']) . ',' . rawurlencode((string)$destination['lat']);
   $params = [
@@ -91,10 +141,23 @@ function call_segment_directions($profile, $start, $destination, $token, $headin
     'overview' => 'full',
     'steps' => 'false',
     'language' => 'ja',
-    'continue_straight' => 'true'
+    'continue_straight' => 'true',
+    'notifications' => 'all'
   ];
+  if ($alternatives) $params['alternatives'] = 'true';
+  if ($profile === 'mapbox/driving-traffic') $params['depart_at'] = 'now';
   if ($useCurb) $params['approaches'] = 'unrestricted;curb';
-  if ($heading !== null) $params['bearings'] = round($heading, 1) . ',45;';
+  if ($heading !== null || $destinationHeading !== null) {
+    $params['bearings'] = ($heading === null ? '' : round($heading, 1) . ',45') . ';'
+      . ($destinationHeading === null ? '' : round($destinationHeading, 1) . ',45');
+  }
+  if (count($blockedPoints)) $params['exclude'] = segment_point_exclusions($blockedPoints);
+  if ($useSafetySnap && $avoidManeuverRadius !== null) {
+    $params['avoid_maneuver_radius'] = (string)$avoidManeuverRadius;
+  }
+  if ($useSafetySnap && $originSnapRadius !== null) {
+    $params['radiuses'] = $originSnapRadius . ';unlimited';
+  }
 
   $url = 'https://api.mapbox.com/directions/v5/' . $profile . '/' . $coords . '?' . http_build_query($params);
   $ch = curl_init($url);
@@ -121,14 +184,12 @@ function call_segment_directions($profile, $start, $destination, $token, $headin
   curl_close($ch);
 
   $data = is_string($body) ? json_decode($body, true) : null;
-  $route = is_array($data) ? ($data['routes'][0] ?? null) : null;
-  $geometry = is_array($route) ? ($route['geometry'] ?? null) : null;
+  $routes = is_array($data) && is_array($data['routes'] ?? null) ? $data['routes'] : [];
+  $route = $routes[0] ?? null;
   $valid = $body !== false
     && $httpCode >= 200 && $httpCode < 300
     && is_array($data) && (($data['code'] ?? '') === 'Ok')
-    && is_array($geometry) && (($geometry['type'] ?? '') === 'LineString')
-    && isset($geometry['coordinates']) && is_array($geometry['coordinates'])
-    && count($geometry['coordinates']) >= 2;
+    && count(array_filter($routes, 'rm_valid_route')) > 0;
 
   return [
     'ok' => $valid,
@@ -137,20 +198,54 @@ function call_segment_directions($profile, $start, $destination, $token, $headin
     'httpCode' => $httpCode,
     'data' => $data,
     'route' => $route,
+    'routes' => $routes,
   ];
 }
 
+function output_segment_route($attempt, $settings, $selection, $blockedPoints, $manualRestrictions, $avoidManeuverRadius, $originSnapRadius, $fallbackApplied) {
+  $route = $selection['route'];
+  echo json_encode([
+    'ok' => true,
+    'profile' => $settings['profile'],
+    'headingApplied' => $settings['heading'] !== null,
+    'destinationHeadingApplied' => $settings['destinationHeading'] !== null,
+    'curbApproachApplied' => $settings['curb'],
+    'departureTimeApplied' => $settings['profile'] === 'mapbox/driving-traffic',
+    'avoidManeuverRadius' => $settings['safety'] ? $avoidManeuverRadius : null,
+    'originSnapRadius' => $settings['safety'] ? $originSnapRadius : null,
+    'roadMemoryApplied' => count($blockedPoints),
+    'roadMemoryUnavoidable' => false,
+    'manualRestrictionsApplied' => count($manualRestrictions),
+    'manualRestrictionCandidatesChecked' => (int)($selection['checked'] ?? 0),
+    'manualRestrictionFallbackApplied' => (bool)$fallbackApplied,
+    'manualRestrictionUnavoidable' => false,
+    'distance' => isset($route['distance']) ? (float)$route['distance'] : null,
+    'duration' => isset($route['duration']) ? (float)$route['duration'] : null,
+    'geometry' => $route['geometry'],
+  ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  exit;
+}
+
 $attempts = [
-  ['profile' => 'mapbox/driving-traffic', 'heading' => $heading, 'curb' => true],
-  ['profile' => 'mapbox/driving-traffic', 'heading' => null, 'curb' => true],
-  ['profile' => 'mapbox/driving', 'heading' => null, 'curb' => true],
-  ['profile' => 'mapbox/driving', 'heading' => null, 'curb' => false],
+  ['profile' => 'mapbox/driving-traffic', 'heading' => $heading, 'destinationHeading' => $destinationHeading, 'curb' => false, 'safety' => true],
+  ['profile' => 'mapbox/driving-traffic', 'heading' => $heading, 'destinationHeading' => $destinationHeading, 'curb' => false, 'safety' => false],
+  ['profile' => 'mapbox/driving-traffic', 'heading' => null, 'destinationHeading' => $destinationHeading, 'curb' => false, 'safety' => false],
+  ['profile' => 'mapbox/driving-traffic', 'heading' => null, 'destinationHeading' => null, 'curb' => false, 'safety' => false],
+  ['profile' => 'mapbox/driving-traffic', 'heading' => null, 'destinationHeading' => null, 'curb' => true, 'safety' => false],
+  ['profile' => 'mapbox/driving', 'heading' => null, 'destinationHeading' => $destinationHeading, 'curb' => false, 'safety' => false],
+  ['profile' => 'mapbox/driving', 'heading' => null, 'destinationHeading' => null, 'curb' => false, 'safety' => false],
+  ['profile' => 'mapbox/driving', 'heading' => null, 'destinationHeading' => null, 'curb' => true, 'safety' => false],
 ];
 
 $lastAttempt = null;
 $attemptedSettings = [];
+$restrictedAttempt = null;
+$restrictedSettings = null;
 foreach ($attempts as $settings) {
-  $settingsKey = $settings['profile'] . '|' . ($settings['heading'] === null ? '' : (string)$settings['heading']) . '|' . ($settings['curb'] ? '1' : '0');
+  if ($settings['safety'] && $avoidManeuverRadius === null && $originSnapRadius === null) continue;
+  $settingsKey = $settings['profile'] . '|' . ($settings['heading'] === null ? '' : (string)$settings['heading']) . '|'
+    . ($settings['destinationHeading'] === null ? '' : (string)$settings['destinationHeading']) . '|'
+    . ($settings['curb'] ? '1' : '0') . '|' . ($settings['safety'] ? '1' : '0');
   if (isset($attemptedSettings[$settingsKey])) continue;
   $attemptedSettings[$settingsKey] = true;
   $attempt = call_segment_directions(
@@ -159,20 +254,83 @@ foreach ($attempts as $settings) {
     $destination,
     $token,
     $settings['heading'],
-    $settings['curb']
+    $settings['destinationHeading'],
+    $blockedPoints,
+    $settings['curb'],
+    $settings['safety'],
+    $avoidManeuverRadius,
+    $originSnapRadius,
+    count($manualRestrictions) > 0
   );
   $lastAttempt = $attempt;
   if (!$attempt['ok']) continue;
 
-  $route = $attempt['route'];
+  $selection = rm_select_safe_route($attempt['routes'], $manualRestrictions);
+  if ($selection['route'] !== null) {
+    output_segment_route(
+      $attempt,
+      $settings,
+      $selection,
+      $blockedPoints,
+      $manualRestrictions,
+      $avoidManeuverRadius,
+      $originSnapRadius,
+      false
+    );
+  }
+
+  $restrictedAttempt = $attempt;
+  $restrictedSettings = $settings;
+  break;
+}
+
+if ($restrictedAttempt && count($manualRestrictions) > 0) {
+  $fallbackPoints = rm_merge_blocked_points(
+    $blockedPoints,
+    rm_fallback_blocked_points($manualRestrictions),
+    50
+  );
+  $fallbackAttempt = call_segment_directions(
+    $restrictedSettings['profile'],
+    $start,
+    $destination,
+    $token,
+    $restrictedSettings['heading'],
+    $restrictedSettings['destinationHeading'],
+    $fallbackPoints,
+    $restrictedSettings['curb'],
+    $restrictedSettings['safety'],
+    $avoidManeuverRadius,
+    $originSnapRadius,
+    true
+  );
+  $lastAttempt = $fallbackAttempt;
+  if ($fallbackAttempt['ok']) {
+    $fallbackSelection = rm_select_safe_route($fallbackAttempt['routes'], $manualRestrictions);
+    if ($fallbackSelection['route'] !== null) {
+      output_segment_route(
+        $fallbackAttempt,
+        $restrictedSettings,
+        $fallbackSelection,
+        $fallbackPoints,
+        $manualRestrictions,
+        $avoidManeuverRadius,
+        $originSnapRadius,
+        true
+      );
+    }
+  }
+}
+
+if ($restrictedAttempt) {
+  http_response_code(409);
   echo json_encode([
-    'ok' => true,
-    'profile' => $settings['profile'],
-    'headingApplied' => $settings['heading'] !== null,
-    'curbApproachApplied' => $settings['curb'],
-    'distance' => isset($route['distance']) ? (float)$route['distance'] : null,
-    'duration' => isset($route['duration']) ? (float)$route['duration'] : null,
-    'geometry' => $route['geometry'],
+    'error' => '登録した通行規制を避けられる安全な経路がありません',
+    'roadMemoryApplied' => count($blockedPoints),
+    'roadMemoryUnavoidable' => count($blockedPoints) > 0,
+    'manualRestrictionsApplied' => count($manualRestrictions),
+    'manualRestrictionFallbackApplied' => count($manualRestrictions) > 0,
+    'manualRestrictionUnavoidable' => count($manualRestrictions) > 0,
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   exit;
 }

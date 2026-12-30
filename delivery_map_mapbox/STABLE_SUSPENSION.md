@@ -1,6 +1,16 @@
 # Stable Version Suspension
 
-## Current Status: Suspended
+## Superseded by promotion of test.129
+
+The user requested promotion of the current test version and retirement of
+Ecohai pickup checks. The new normal version is `v2026.12.13-1`. Test.130
+keeps the separate test identity. Both versions stop Ecohai checks. No
+automatic migration of device data or change to the APK URL is implied.
+Use only the candidate-pinned manual promotion workflow. For a rollback,
+preserve the disabled provider and do not run the legacy directory mirror.
+The following instructions are historical, not the current rollout plan.
+
+## Previous Status: Suspended
 
 Stable suspension was published at 2026-11-01 10:25:55 JST. Verified action:
 https://github.com/okunukino1/claude01/actions/runs/41261008808

@@ -88,7 +88,7 @@ select, .btn { min-height:42px; border:2px solid #111827; border-radius:8px; bac
 <script>
 'use strict';
 
-const APP_VERSION = 'v2026.06.16-light.1';
+const APP_VERSION = 'v2026.06.16-light.2';
 const COURSES = ['小舟町店', '浜町店 南', '浜町店 北'];
 const SPOT_SHEETS = { '小舟町店': '小舟町店スポット', '浜町店 南': '浜町店 南スポット', '浜町店 北': '浜町店 北スポット' };
 const DEFAULT_CENTER = [139.7756, 35.6864];
@@ -134,7 +134,6 @@ function localIsoString(value = Date.now()) {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 function cacheKey(course) { return CACHE_PREFIX + course; }
-function spotSheetFor(course) { return SPOT_SHEETS[course] || ''; }
 function isSpotSheet(sheet) { return Object.values(SPOT_SHEETS).includes(sheet); }
 function itemKey(item) { return `${item.sheet || ''}:${item.row || ''}:${item.id || ''}:${item.address || ''}`; }
 function itemListTab(item) { return item.listTab === 'spot' || isSpotSheet(item.sheet) || item.source === 'ecohai-spot' ? 'spot' : 'regular'; }
@@ -174,15 +173,6 @@ async function fetchPickupSheet(sheet) {
   const params = new URLSearchParams({ sheet, refresh:String(Date.now()) });
   return fetchJson(`../api/pickup_sheet.php?${params}`);
 }
-async function fetchSpotPickups(sheet) {
-  const params = new URLSearchParams({ sheet, refresh:String(Date.now()) });
-  const data = await fetchJson(`../api/spot_pickups.php?${params}`);
-  if (!Array.isArray(data.items) || data.items.length === 0) return null;
-  return data;
-}
-async function triggerSpotTouch() {
-  try { await fetch('../api/spot_pickups_touch.php', { method:'POST' }); } catch (e) { console.warn('spot touch failed', e); }
-}
 function toPickupItem(raw, fallbackSheet, forcedTab) {
   const sheet = raw.sheet || raw.spot_sheet || fallbackSheet || '';
   const lat = raw.lat !== '' && raw.lat != null && Number.isFinite(Number(raw.lat)) ? Number(raw.lat) : null;
@@ -211,29 +201,13 @@ async function loadCourse({ background = false } = {}) {
   const course = selectedCourse;
   if (!background) showLoading('集荷データを読み込み中...');
   try {
-    const [regular, spot] = await Promise.all([
-      fetchPickupSheet(course),
-      (async () => {
-        const spotSheet = spotSheetFor(course);
-        if (!spotSheet) return null;
-        try {
-          const prefetched = await fetchSpotPickups(spotSheet);
-          if (prefetched) return prefetched;
-        } catch (e) { console.warn('spot prefetch failed', e); }
-        return fetchPickupSheet(spotSheet);
-      })()
-    ]);
+    const regular = await fetchPickupSheet(course);
     const merged = new Map();
     (regular.items || []).forEach(raw => {
+      if (raw.source === 'ecohai-spot' || isSpotSheet(raw.sheet)) return;
       const item = toPickupItem(raw, course, String(raw.list_tab || '').toLowerCase() === 'spot' ? 'spot' : undefined);
       merged.set(itemKey(item), item);
     });
-    if (spot && Array.isArray(spot.items)) {
-      (spot.items || []).forEach(raw => {
-        const item = toPickupItem(raw, raw.sheet || raw.spot_sheet || spotSheetFor(course), 'spot');
-        merged.set(itemKey(item), item);
-      });
-    }
     items = [...merged.values()].filter(item => item.address);
     localStorage.setItem(cacheKey(course), JSON.stringify({ savedAt:Date.now(), items }));
     render();
@@ -430,7 +404,7 @@ async function postProgress(item, operatorName) {
     body:JSON.stringify(progressPayload(item, operatorName))
   });
 }
-function isNotificationTarget(item) { return item && itemListTab(item) === 'spot'; }
+function isNotificationTarget(item) { return item && item.source !== 'ecohai-spot' && !isSpotSheet(item.sheet) && itemListTab(item) === 'spot'; }
 function notifyCompleted(item, operatorName) {
   if (!isNotificationTarget(item) || !item.completed) return;
   const payload = {
@@ -491,7 +465,7 @@ function selectTab(tab) {
 }
 function bindEvents() {
   $('course').addEventListener('change', e => selectCourse(e.target.value));
-  $('reload').addEventListener('click', () => { triggerSpotTouch().finally(() => loadCourse()); });
+  $('reload').addEventListener('click', () => loadCourse());
   $('locate').addEventListener('click', locateUser);
   $('operator').addEventListener('click', editOperator);
   document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', () => selectTab(btn.dataset.tab)));
@@ -512,7 +486,6 @@ async function init() {
   bindEvents();
   loadCachedCourse(selectedCourse);
   initMap().then(() => fitVisibleMarkers());
-  await triggerSpotTouch();
   await loadCourse();
   fitVisibleMarkers();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(e => console.warn('sw failed', e));
