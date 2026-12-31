@@ -10,18 +10,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: delivery-map-stable-suspension
+  group: delivery-map-promotion
   cancel-in-progress: false
 env:
-  APPROVED_CANDIDATE: 1954da9c2f869e119b703c43c777a030e944131d
-  APPROVED_BASE: 0a730ee5d8f6b93f3facdb64ec8c475d7ac86b60
+  APPROVED_CANDIDATE: b9fa69f42d76ebc9dca77674584c4aa57539d6d4
+  APPROVED_BASE: d0b4e4354a7918bf613cd4be7e9edc420673f769
   APPROVED_HTML_SHA256: 2725b052f010c069fcf42b8c0327a216ea4efdaeecb3232ad746e50d40474c5e
   APPROVED_WORKER_SHA256: af9768b4f5e78541aeba610d16b5ac7a392d4fbd392660632eee75215781612e
   CANDIDATE_SHA: ${{ inputs.candidate_sha }}
 jobs:
   suspend:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Validate fixed candidate
         run: |
@@ -38,11 +38,14 @@ jobs:
       - name: Validate scope and regressions
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor "$APPROVED_BASE" HEAD
+          test "$(git rev-parse HEAD)" = "$APPROVED_CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$APPROVED_BASE"
           git diff --name-only "$APPROVED_BASE" HEAD > /tmp/stable-suspension-paths
-          node -e 'const fs=require("fs"),a=require("assert/strict");const allowed=new Set(["delivery_map_mapbox/index.html","delivery_map_mapbox/service-worker.js","delivery_map_mapbox/STABLE_SUSPENSION.md","scripts/test-delivery-stable-suspension.mjs","scripts/publish-delivery-stable-suspension.cjs",".github/workflows/suspend-delivery-stable.yml"]);const changed=fs.readFileSync("/tmp/stable-suspension-paths","utf8").trim().split("\n");a.equal(changed.length,6);a.ok(changed.every(p=>allowed.has(p)));'
-          node --test scripts/test-delivery-stable-suspension.mjs scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs
-          node scripts/test-delivery-gps-map-return.mjs
+          node -e 'const fs=require("fs"),a=require("assert/strict");const allowed=new Set(["delivery_map_mapbox/index.html","delivery_map_mapbox/service-worker.js","delivery_map_mapbox/STABLE_SUSPENSION.md","scripts/test-delivery-stable-suspension.mjs","scripts/publish-delivery-stable-suspension.cjs","scripts/test-delivery-stable-promotion.mjs"]);const changed=fs.readFileSync("/tmp/stable-suspension-paths","utf8").trim().split("\n");a.equal(changed.length,6);a.ok(changed.every(p=>allowed.has(p)));'
+          node --check scripts/publish-delivery-stable-suspension.cjs
+          echo "$APPROVED_HTML_SHA256  delivery_map_mapbox/index.html" | sha256sum --check
+          echo "$APPROVED_WORKER_SHA256  delivery_map_mapbox/service-worker.js" | sha256sum --check
+          node --test --test-isolation=none scripts/test-delivery-counts.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-stable-promotion.mjs scripts/test-delivery-gps-map-return.mjs scripts/test-delivery-test-ocr-transport.mjs scripts/test-delivery-stable-suspension.mjs scripts/test-delivery-stable-publication.mjs
           mkdir -p /tmp/delivery-stable-suspension
           for file in index.html service-worker.js test/index.html test/service-worker.js; do
             output="$(printf '%s' "$file" | tr / _)"
