@@ -3,6 +3,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto'), { 
 const dir = '/tmp/delivery-stable-suspension';
 const targets = ['index.html', 'service-worker.js'];
 const protectedFiles = ['test/index.html', 'test/service-worker.js'];
+const retired = ['api/spot_pickups_refresh.php', 'api/spot_pickups_touch.php', 'api/spot_pickups.php', 'api/pickup_sheet.php'];
 const normalized = value => value.toString('utf8').replaceAll('\r\n', '\n');
 const digest = value => crypto.createHash('sha256').update(normalized(value)).digest('hex');
 const expected = [process.env.APPROVED_HTML_SHA256, process.env.APPROVED_WORKER_SHA256];
@@ -28,19 +29,30 @@ function ftp(relative, options = []) {
   }
   return call.stdout;
 }
+const transientReads = new Set(['EPIPE','ECONNRESET','ETIMEDOUT','EAI_AGAIN','TimeoutError',
+  'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET',
+  'UND_ERR_RES_CONTENT_LENGTH_MISMATCH','HTTP_502','HTTP_503','HTTP_504']);
 async function http(relative, label) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  if (!['', 'test/', ...targets, ...protectedFiles, ...staged].includes(relative)) throw Error('Not a static asset');
+  for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch('https://rys-services.com/delivery_map_mapbox/' + relative + '?suspension=' + id + '-' + label,
-        { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(30000) });
-      if (!response.ok) throw Error(label + ' HTTP ' + response.status);
+      const response = await fetch('https://rys-services.com/delivery_map_mapbox/' + relative + '?suspension=' + id + '-' + label + '-' + attempt,
+        { method: 'GET', redirect: 'error', headers: { 'Cache-Control': 'no-cache', Connection: 'close' }, signal: AbortSignal.timeout(20000) });
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(Error(label + ' HTTP ' + response.status), {code:'HTTP_'+response.status});
+      }
       return Buffer.from(await response.arrayBuffer());
     } catch (error) {
-      const code = error.cause?.code || error.code || error.name;
-      const transient = ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET', 'ETIMEDOUT', 'ECONNRESET', 'TimeoutError'].includes(code);
-      if (attempt === 0 && transient) {
+      let code = error.name;
+      for (let e=error, depth=0; e && depth<5; e=e.cause, depth++) {
+        code = e.name === 'TimeoutError' ? e.name : (e.code || e.name);
+        if (transientReads.has(code)) break;
+      }
+      if (attempt < 3 && transientReads.has(code)) {
         result.readRetries = (result.readRetries || 0) + 1;
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        console.log(`Retry static GET ${label} ${relative || '/'} [${code}] ${attempt+1}/3`);
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
         continue;
       }
       throw Error(`HTTP read ${label} (${relative || '/'}) failed: ${error.message} [${code}]`);
@@ -66,6 +78,16 @@ async function checkTest(label) {
   for (const file of protectedFiles) equal(await http(file, label), before.get(file), label + ' ' + file);
   equal(await http('test/', label + '-directory'), before.get('test/index.html'), 'Test directory');
 }
+// Compare remote bytes only. Do not execute the retired PHP endpoints.
+function checkRetirement() {
+  const hashes = {};
+  for (const file of retired) {
+    const bytes = Buffer.from(ftp(file), 'utf8');
+    if (!bytes.equals(fs.readFileSync('delivery_map_mapbox/' + file))) throw Error('Retired file changed: ' + file);
+    hashes[file] = digest(bytes);
+  }
+  result.preserved = hashes;
+}
 (async () => {
   try {
     if (!/^\d+$/.test(id)) throw Error('Invalid run identifier');
@@ -88,7 +110,11 @@ async function checkTest(label) {
       const output = path.join(dir, 'ftp-before-' + file);
       ftp(file, [['output', output]]); equal(fs.readFileSync(output), before.get(file), 'FTP baseline ' + file);
     }
-    if (process.env.PREPARE_ONLY === 'true') { result.prepared = true; return; }
+    equal(await http('', 'before-directory'), before.get('index.html'), 'Stable directory');
+    equal(await http('test/', 'before-test-directory'), before.get('test/index.html'), 'Test directory');
+    checkRetirement();
+    result.prepared = true;
+    if (process.env.PREPARE_ONLY === 'true') return;
     stagedAttempted = true;
     for (const [index, file] of targets.entries()) {
       ftp(staged[index], [['upload-file', 'delivery_map_mapbox/' + file]]);
@@ -99,6 +125,9 @@ async function checkTest(label) {
     await checkTest('pre-promote');
     for (const file of targets) equal(await http(file, 'pre-promote'), before.get(file), 'Stable before ' + file);
     for (const [index, file] of targets.entries()) {
+      const check = path.join(dir, 'ftp-check-' + file);
+      ftp(file, [['output', check]]);
+      if (!fs.readFileSync(check).equals(fs.readFileSync(path.join(dir, 'ftp-before-' + file)))) throw Error('Remote changed: ' + file);
       promoted.push(index);
       promote(staged[index], file, candidates.get(file), 'ftp-after-' + file);
       const bytes = await settled(file, candidates.get(file), before.get(file), 'after-' + index);
@@ -107,6 +136,7 @@ async function checkTest(label) {
     }
     equal(await http('', 'directory'), candidates.get('index.html'), 'Stable directory');
     await checkTest('after');
+    checkRetirement();
     result.suspended = true; result.testUnchanged = true; result.publishedAt = new Date().toISOString();
   } catch (error) {
     result.error = error.message; process.exitCode = 1;

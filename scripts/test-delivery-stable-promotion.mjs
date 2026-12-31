@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 const root = new URL('../delivery_map_mapbox/', import.meta.url);
 const read = file => readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n','\n');
 const base = 'https://fixture.invalid/delivery_map_mapbox/';
-const stable = read('index.html');
+// While the stable entry is suspended, exercise its last published active shell.
+const active = file => execFileSync('git', ['-c', 'safe.directory=' + process.cwd().replaceAll('\\','/'),
+  'show', 'd0b4e4354a7918bf613cd4be7e9edc420673f769:delivery_map_mapbox/' + file], {encoding:'utf8', maxBuffer: 2048000});
+const stable = active('index.html');
 const trial = read('test/index.html');
 const light = read('pickup_light/index.html');
 const scripts = html => html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>'));
@@ -42,7 +45,7 @@ for (const prefix of ['', 'test/']) {
   test('worker preserves unrelated caches and responds only to its own shell: '+(prefix || 'stable'),async () => {
     const scope=base+prefix, calls=[], deleted=[], handlers={};
     const origin = new URL(scope).origin;
-    const worker=read(prefix+'service-worker.js');
+    const worker=prefix ? read(prefix+'service-worker.js') : active('service-worker.js');
     const self={registration:{scope},location:{origin},addEventListener:(n,h)=>handlers[n]=h,
       clients:{claim:async()=>assert.ok(prefix)}, skipWaiting(){}};
     vm.runInNewContext(worker, {self, URL, Response,

@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
-// Exercise the actual previously published notice, not the restored app.
-const previous = file => execFileSync('git', ['-c','safe.directory=' + process.cwd().replaceAll('\\','/'),
-  'show','642b5774b80168bf7ad1f62a46a5af6369c3b232:delivery_map_mapbox/' + file], {encoding:'utf8'});
-const worker = previous('service-worker.js');
-const html = previous('index.html');
+const root = new URL('../delivery_map_mapbox/', import.meta.url);
+const worker = readFileSync(new URL('service-worker.js', root), 'utf8');
+const html = readFileSync(new URL('index.html', root), 'utf8');
 const base = 'https://fixture.invalid/delivery_map_mapbox/';
 function fixture({ offline = false } = {}) {
   const handlers = new Map(), navigations = [], requests = [];

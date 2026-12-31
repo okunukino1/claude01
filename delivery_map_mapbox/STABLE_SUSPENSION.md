@@ -1,6 +1,16 @@
 # Stable Version Suspension
 
-## Superseded by promotion of test.129
+## Stable only: suspend again, keeping test.130
+
+The owner cancelled normal Web availability after the promotion. Use only the
+pinned suspension workflow. The only deployment targets are index.html and
+service-worker.js in the stable root. Restore the previously verified notice,
+not the previous directory. The last active baseline is d0b4e4354a7918bf613cd4be7e9edc420673f769.
+Keep test.130, shared services, disabled Ecohai checks, device data and the
+APK untouched. Offline clients need an online visit to receive the change.
+Reactivation requires a fresh explicit instruction and new baseline checks.
+
+## History: promotion of test.129
 
 The user requested promotion of the current test version and retirement of
 Ecohai pickup checks. The new normal version is `v2026.12.13-1`. Test.130
