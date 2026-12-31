@@ -83,6 +83,7 @@ async function simulate(mode){
    httpReads.push(url);
    if(mode==='permanent'||mode==='epipe'&&httpReads.length<4)throw Object.assign(Error('fetch failed'),{cause:{code:'EPIPE'}});
    if(mode==='nested'&&httpReads.length===1)return {status:200,arrayBuffer:async()=>{throw Object.assign(Error('terminated'),{cause:{cause:{code:'EPIPE'}}})}};
+   if(mode==='truncated'&&httpReads.length===1)return {status:200,arrayBuffer:async()=>{throw Object.assign(Error('terminated'),{cause:{code:'UND_ERR_RES_CONTENT_LENGTH_MISMATCH'}})}};
    if(mode==='gateway'&&httpReads.length===1)return {status:503};
    if(mode==='mismatch')return {status:200,arrayBuffer:async()=>Buffer.from('unexpected')};
   }
@@ -108,7 +109,7 @@ async function simulate(mode){
  assert.equal([...remote.keys()].some(f=>f.includes('rys-promote-')),false);
  assert.deepEqual(Object.keys(result.preserved),retained);
  assert.ok(ops.every(op=>!retained.some(f=>op.endsWith(f)||op.endsWith(f.replaceAll('/','_')))));
- if(['success','epipe','nested','gateway','ftpRead'].includes(mode)){
+ if(['success','epipe','nested','truncated','gateway','ftpRead'].includes(mode)){
   assert.equal(result.published,true,JSON.stringify(result));
   assert.deepEqual(result.filesPublished,changed);
   assert.equal(ops.filter(o=>o.startsWith('upload ')).length,21);
@@ -117,7 +118,7 @@ async function simulate(mode){
   if(mode==='epipe'){
    assert.equal(result.readRetries,3);assert.deepEqual(delays,[1000,2000,4000]);assert.equal(new Set(httpReads).size,4);
   }
-  if(['nested','gateway'].includes(mode))assert.equal(result.readRetries,1);
+  if(['nested','truncated','gateway'].includes(mode))assert.equal(result.readRetries,1);
   if(mode==='ftpRead')assert.equal(result.ftpReadRetries,1);
   for(const f of all)assert.equal(remote.get(f),files.get(app+f));
  }else{
@@ -140,7 +141,7 @@ async function simulate(mode){
  }
  return {result,ops,remote};
 }
-for(const mode of ['root','conflict','baseline','retired','leftover','before','epipe','nested','permanent','gateway','mismatch','ftpRead','ftpWrite','rollback','success','http403','staging','concurrent','rename','other']){
+for(const mode of ['root','conflict','baseline','retired','leftover','before','epipe','nested','truncated','permanent','gateway','mismatch','ftpRead','ftpWrite','rollback','success','http403','staging','concurrent','rename','other']){
  test(mode,async()=>{
   const {result,ops}=await simulate(mode);
   if(['root','conflict','baseline','retired','leftover','before'].includes(mode)){

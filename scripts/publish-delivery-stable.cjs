@@ -77,7 +77,7 @@ function ftp(relative, options = []) {
 }
 const transientReads = new Set(['EPIPE','ECONNRESET','ETIMEDOUT','EAI_AGAIN','TimeoutError',
   'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET',
-  'HTTP_502','HTTP_503','HTTP_504']);
+  'UND_ERR_RES_CONTENT_LENGTH_MISMATCH','HTTP_502','HTTP_503','HTTP_504']);
 async function http(relative, label) {
   if (!isWeb(relative) && !['','test/','pickup_light/'].includes(relative)) throw Error('Not a static asset');
   for (let attempt = 0; ; attempt++) {
