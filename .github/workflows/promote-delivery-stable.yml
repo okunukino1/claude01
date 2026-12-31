@@ -13,15 +13,16 @@ concurrency:
   group: delivery-map-promotion
   cancel-in-progress: false
 env:
-  APPROVED_CANDIDATE: cec827c9796d782cd055552f4729a213857ea6b1
-  APPROVED_BASE: 642b5774b80168bf7ad1f62a46a5af6369c3b232
+  APPROVED_CANDIDATE: a7d534626bdf2e005eb016e5f703bbdeaa6738ca
+  APPROVED_BASE: de85c5ba4e6a5ea143585a35d494470a4e728561
+  PRE_PROMOTION: 642b5774b80168bf7ad1f62a46a5af6369c3b232
   APPROVED_HTML_SHA256: 96921d0bf08cc3d28992677cadd54f8855ade5132b6c5b8db6021b55b1f44227
   APPROVED_WORKER_SHA256: 762d9067f2f1ef0becf47a1127439899d957a2abc89d9382179f6ff3bc8df8ed
   CANDIDATE_SHA: ${{ inputs.candidate_sha }}
 jobs:
   promote:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 45
     steps:
       - name: Validate fixed candidate
         run: |
@@ -41,17 +42,18 @@ jobs:
           test "$(git rev-parse HEAD)" = "$APPROVED_CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$APPROVED_BASE"
           git diff --name-only "$APPROVED_BASE" HEAD > /tmp/promotion-paths
-          node -e 'const fs=require("fs"),a=require("assert/strict");a.deepEqual(fs.readFileSync("/tmp/promotion-paths","utf8").trim().split("\n").sort(),[".github/workflows/deploy-delivery-map.yml",".github/workflows/refresh-spot-pickups.yml","delivery_map_mapbox/STABLE_SUSPENSION.md","delivery_map_mapbox/api/delivery_geocode_cache.php","delivery_map_mapbox/api/extract_address.php","delivery_map_mapbox/api/extract_address_hybrid.php","delivery_map_mapbox/api/extract_address_hybrid_support.php","delivery_map_mapbox/api/extract_address_support.php","delivery_map_mapbox/api/extract_address_vision.php","delivery_map_mapbox/api/extract_address_vision_support.php","delivery_map_mapbox/api/google_guidance.php","delivery_map_mapbox/api/google_maps_config.php","delivery_map_mapbox/api/package_types.php","delivery_map_mapbox/api/pickup_sheet.php","delivery_map_mapbox/api/route_flow.php","delivery_map_mapbox/api/route_restrictions_lib.php","delivery_map_mapbox/api/route_segment.php","delivery_map_mapbox/api/spot_pickups.php","delivery_map_mapbox/api/spot_pickups_refresh.php","delivery_map_mapbox/api/spot_pickups_touch.php","delivery_map_mapbox/data/package_types_master.csv","delivery_map_mapbox/index.html","delivery_map_mapbox/manual.html","delivery_map_mapbox/pickup_light/index.html","delivery_map_mapbox/service-worker.js","delivery_map_mapbox/test/index.html","delivery_map_mapbox/test/manual.html","delivery_map_mapbox/test/service-worker.js","scripts/publish-delivery-stable.cjs","scripts/test-delivery-marker-overlap.mjs","scripts/test-delivery-stable-promotion.mjs","scripts/test-delivery-stable-suspension.mjs"])'
+          node -e 'const fs=require("fs"),a=require("assert/strict");a.deepEqual(fs.readFileSync("/tmp/promotion-paths","utf8").trim().split("\n").sort(),["scripts/publish-delivery-stable.cjs","scripts/test-delivery-stable-publication.mjs"])'
+          git diff --exit-code cec827c9796d782cd055552f4729a213857ea6b1 HEAD -- delivery_map_mapbox
           cd delivery_map_mapbox
           echo "$APPROVED_HTML_SHA256  index.html" | sha256sum --check
           echo "$APPROVED_WORKER_SHA256  service-worker.js" | sha256sum --check
           for file in api/*.php; do php -l "$file" >/dev/null; done
           cd ..
-          node --test --test-isolation=none scripts/test-delivery-counts.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-stable-promotion.mjs scripts/test-delivery-gps-map-return.mjs scripts/test-delivery-test-ocr-transport.mjs scripts/test-delivery-stable-suspension.mjs
+          node --test --test-isolation=none scripts/test-delivery-counts.mjs scripts/test-delivery-block-numbers.mjs scripts/test-delivery-geocoding.mjs scripts/test-delivery-marker-overlap.mjs scripts/test-delivery-route-visibility.mjs scripts/test-delivery-stable-promotion.mjs scripts/test-delivery-gps-map-return.mjs scripts/test-delivery-test-ocr-transport.mjs scripts/test-delivery-stable-suspension.mjs scripts/test-delivery-stable-publication.mjs
           mkdir -p /tmp/delivery-promotion
-          for file in api/spot_pickups_refresh.php api/spot_pickups_touch.php api/spot_pickups.php api/pickup_sheet.php pickup_light/index.html test/manual.html test/index.html test/service-worker.js api/delivery_geocode_cache.php api/extract_address.php api/route_segment.php manual.html index.html service-worker.js; do
+          for file in pickup_light/index.html test/manual.html test/index.html test/service-worker.js api/delivery_geocode_cache.php api/extract_address.php api/route_segment.php manual.html index.html service-worker.js; do
             output="$(printf '%s' "$file" | tr / _)"
-            git show "$APPROVED_BASE:delivery_map_mapbox/$file" > "/tmp/delivery-promotion/expected-$output"
+            git show "$PRE_PROMOTION:delivery_map_mapbox/$file" > "/tmp/delivery-promotion/expected-$output"
           done
       - name: Read and verify backups before any upload
         env:
@@ -66,7 +68,7 @@ jobs:
           name: delivery-promotion-before
           path: /tmp/delivery-promotion/
           retention-days: 30
-      - name: Retire provider checks, then promote pinned delivery files with FTPS verification
+      - name: Preserve retired checks, stage all files, then promote with FTPS verification
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
