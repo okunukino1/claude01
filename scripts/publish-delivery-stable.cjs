@@ -2,11 +2,14 @@
 // Manual promotion of the pinned Web release only. Never run a directory mirror.
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const dir = '/tmp/delivery-promotion', app = 'delivery_map_mapbox/';
-const targets = [
+// The previous run verified these four files before rolling back the other changes.
+const retired = [
   "api/spot_pickups_refresh.php",
   "api/spot_pickups_touch.php",
   "api/spot_pickups.php",
-  "api/pickup_sheet.php",
+  "api/pickup_sheet.php"
+];
+const targets = [
   "pickup_light/index.html",
   "test/manual.html",
   "test/index.html",
@@ -53,7 +56,7 @@ const isWeb = f => /\.(html|js|webmanifest)$/.test(f);
 const root = String(process.env.FTP_REMOTE_DIR || '').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
 const before = new Map(), candidates = new Map(), temps = new Set(), pending = [];
 const result = {candidate: process.env.CANDIDATE_SHA, prepared:false, published:false, realApiCalls:0,
-  cleanupComplete:true, backups:{}, installed:{}, rollback:[], filesPublished:[]};
+  cleanupComplete:true, backups:{}, installed:{}, preserved:{}, rollback:[], filesPublished:[]};
 const temporary = (f,mode) => folder(f)+'rys-promote-'+id+'-'+mode+'-'+nameOf(f);
 const quote = value => '"' + String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"';
 function ftp(relative, options = []) {
@@ -61,25 +64,41 @@ function ftp(relative, options = []) {
     'url = ' + quote(`ftp://${process.env.FTP_SERVER}/${root}/${relative}`),
     'user = ' + quote(process.env.FTP_USERNAME + ':' + process.env.FTP_PASSWORD)];
   for (const [key, value] of options) config.push(value === true ? key : key + ' = ' + quote(value));
-  const call = spawnSync('curl', ['-q', '--config', '-'], { input: config.join('\n') + '\n', encoding: 'utf8', timeout: 70000, maxBuffer: 2 * 1024 * 1024 });
-  if (call.error || call.status !== 0) {
-    throw Error(`FTPS operation failed (${call.status})`);
+  const readOnly = options.every(([k]) => k === 'list-only' || k === 'output');
+  for (let attempt = 0; ; attempt++) {
+    const call = spawnSync('curl', ['-q', '--config', '-'], { input: config.join('\n') + '\n', encoding: 'utf8', timeout: 70000, maxBuffer: 2 * 1024 * 1024 });
+    if (!call.error && call.status === 0) return call.stdout;
+    if (!readOnly || attempt >= 2 || ![6,7,18,28,52,55,56].includes(call.status)) {
+      throw Error(`FTPS operation failed (${call.status})`);
+    }
+    result.ftpReadRetries = (result.ftpReadRetries || 0) + 1;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * (attempt + 1));
   }
-  return call.stdout;
 }
+const transientReads = new Set(['EPIPE','ECONNRESET','ETIMEDOUT','EAI_AGAIN','TimeoutError',
+  'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','UND_ERR_SOCKET',
+  'HTTP_502','HTTP_503','HTTP_504']);
 async function http(relative, label) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  if (!isWeb(relative) && !['','test/','pickup_light/'].includes(relative)) throw Error('Not a static asset');
+  for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch('https://rys-services.com/delivery_map_mapbox/' + relative + '?promotion=' + id + '-' + label,
-        { redirect: 'error', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(30000) });
-      if (!response.ok) throw Error(label + ' HTTP ' + response.status);
+      const response = await fetch('https://rys-services.com/delivery_map_mapbox/' + relative + '?promotion=' + id + '-' + label + '-' + attempt,
+        { method: 'GET', redirect: 'error', headers: { 'Cache-Control': 'no-cache', Connection: 'close' }, signal: AbortSignal.timeout(20000) });
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(Error(label + ' HTTP ' + response.status), {code:'HTTP_'+response.status});
+      }
       return Buffer.from(await response.arrayBuffer());
     } catch (error) {
-      const code = error.cause?.code || error.code || error.name;
-      const transient = ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET', 'ETIMEDOUT', 'ECONNRESET', 'TimeoutError'].includes(code);
-      if (attempt === 0 && transient) {
+      let code = error.name;
+      for (let e=error, depth=0; e && depth<5; e=e.cause, depth++) {
+        code = e.name === 'TimeoutError' ? e.name : (e.code || e.name);
+        if (transientReads.has(code)) break;
+      }
+      if (attempt < 3 && transientReads.has(code)) {
         result.readRetries = (result.readRetries || 0) + 1;
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        console.log(`Retry static GET ${label} ${relative || '/'} [${code}] ${attempt+1}/3`);
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
         continue;
       }
       throw Error(`HTTP read ${label} (${relative || '/'}) failed: ${error.message} [${code}]`);
@@ -131,11 +150,24 @@ function uploadStaged(f,mode,source,bytes) {
   if (!readFtp(temp).equals(bytes)) throw Error('Staged bytes mismatch: '+f);
   return temp;
 }
+function checkRetirement() {
+  for (const f of retired) {
+    const actual = readFtp(f);
+    if (!actual.equals(fs.readFileSync(app+f))) throw Error('Retired endpoint mismatch: '+f);
+    result.preserved[f] = exact(actual);
+  }
+  result.ecohaiRetired = true;
+}
 async function prepare() {
+  checkRetirement();
   const dirs = new Map();
   for (const f of targets) {
     const sub = folder(f);
-    if (!dirs.has(sub)) dirs.set(sub, list(sub));
+    if (!dirs.has(sub)) {
+      const names = list(sub);
+      if ([...names].some(n => n.startsWith('rys-promote-52838666569-'))) throw Error('Previous staging file remains: '+sub);
+      dirs.set(sub, names);
+    }
     const names = dirs.get(sub);
     for (const mode of ['stage','rollback']) {
       if (names.has(temporary(f,mode).slice(sub.length))) throw Error('Existing temporary file: '+f);
@@ -162,12 +194,16 @@ async function prepare() {
   for (const relative of ['', 'test/', 'pickup_light/']) equal(await http(relative,'before'),before.get(relative+'index.html'),relative);
   result.prepared=true;
 }
-async function install(f, rollbackAllowed = true) {
+async function stage(f) {
   const bytes=candidates.get(f);
   const temp=uploadStaged(f,'stage',app+f,bytes);
   if (isWeb(f)) equal(await http(temp,'stage'),bytes,'HTTP staged '+f);
+}
+async function install(f) {
+  const bytes=candidates.get(f), temp=temporary(f,'stage');
+  if (!readFtp(temp).equals(bytes)) throw Error('Staged file changed: '+f);
   assertUnchanged(f);
-  if (rollbackAllowed) pending.push(f);
+  pending.push(f);
   promote(temp,f,bytes,'installed-'+nameOf(f));
   if (isWeb(f)) await settled(f,bytes,before.get(f),'published-'+nameOf(f));
   result.installed[f]=exact(bytes);
@@ -207,18 +243,17 @@ async function run() {
   if (!process.env.CANDIDATE_SHA || process.env.CANDIDATE_SHA!==process.env.APPROVED_CANDIDATE) throw Error('Unapproved source');
   await prepare();
   if (process.env.PREPARE_ONLY==='true') return;
-  // Once the provider is retired, a later rollback must never resume its checks.
-  for (const f of targets.slice(0,4)) {
-    await install(f,false);
-  }
-  result.ecohaiRetired=true;
-  for (const f of targets.slice(4)) await install(f);
+  // Complete all staged reads (including the manual) before switching even one live file.
+  for (const f of targets) await stage(f);
+  checkRetirement();
+  for (const f of targets) await install(f);
   for (const f of targets) {
     if (!readFtp(f).equals(candidates.get(f))) throw Error('Final FTPS mismatch: '+f);
     if (isWeb(f)) equal(await http(f,'final'),candidates.get(f),f);
   }
   for (const f of protectedFiles) equal(await http(f,'final'),fs.readFileSync(app+f),f);
   for (const relative of ['', 'test/', 'pickup_light/']) equal(await http(relative,'final'),candidates.get(relative+'index.html'),relative);
+  checkRetirement();
   result.published=true;
   result.publishedAt=new Date().toISOString();
 }
